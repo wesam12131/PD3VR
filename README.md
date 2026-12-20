@@ -4,9 +4,9 @@ This profile utilizes UEVR's powerful injector to make Payday 3 VR support possi
 
 [Features](https://github.com/wesam12131/PD3VR#features)
 
-[FAQ](https://github.com/wesam12131/PD3VR#faq)
-
 [Install Tutorial](https://github.com/wesam12131/PD3VR#tutorial)
+
+[FAQ](https://github.com/wesam12131/PD3VR#faq)
 
 [Credits](https://github.com/wesam12131/PD3VR#credits)
 
