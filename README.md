@@ -49,26 +49,30 @@ Profile:  referring to PAYDAY3-Win64-Shipping  (https://github.com/wesam12131/PD
 4: Press Yes when it prompts you that it has DLLs. I plan to open source them aswell but they're mostly vibe-coded utility functions because lua can't do
 
 5: Launch the game 
-6: Go into settings and ensure you've turned the controller keybinds to Legacy, much better control for VR unless you want to make your own settings.
-7:  join a heist
+6:  Once your in the lobby, Go into settings and ensure you've turned the controller keybinds to Legacy, much better control for VR unless you want to make your own settings, Also turn off "Switch Weapon Automatically" and Hold to crouch.
 
-8: Choose the payday 3 executable from the dropdown menu and press Inject
+7: Choose the payday 3 executable from the dropdown menu and press Inject
 
-9: Wait a short bit, when your game freezes that means its injecting
+8: Wait a short bit, when your game freezes that means its injecting
 
-10: after the game unfreezes. Look to your top-left and enable  *Show Advanced Menu*
+9: after the game unfreezes. Look to your top-left and enable  *Show Advanced Menu*
 
-11: Scroll down and you'll see a "PAYDAY3 VR" tab pop up, configure your settings there
+10: Scroll down and you'll see a "PAYDAY3 VR" tab pop up, configure your settings there
+
+11: Once your ready, join a heist.
 
 (If you don't see the PAYDAY3 VR tab, go into Lua Loader ---> Main --> Check the box of RigHandler.lua)
+(If it says its calibrating, then don't interrupt it, so you dont end up with crooked animations)
+(Close the menu by pressing  down on both joysticks and start playing)
 
-(If you hear weapon swapping/reloading sounds almost right after enabling scripts/injection then wait for it to full finish because its calibrating animations)
-
-12: after your done, close the menu by pressing  down on both joyticks and start playing
-
-(Each heist start/restart you will need to head to the UEVR menu --> head to the section Lua Loader --> Scripts --> Reset scripts)
 
 ## FAQ:
+Q:The profile doesn't seem to be detected
+A: Are you on an epic games/windows store version? If so, you may need to rename the profile to  (Xbox store/windows store: PAYDAY3-WinGDK-Shipping, Epic games: PAYDAY3Client-Win64-Shipping.exe)
+
+Q: I am using Virtual desktop and it does not work
+A: Enable Virtual Desktop Fix in UEVR's settings
+
 Q: My controllers don't work
 
 A: Are you on a steam frame? My fork of joey's hodge wasn't updated up to that and I hope to do that when I get more time after I release 1.2.0
