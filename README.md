@@ -103,6 +103,6 @@ A: I have a thread in FLAT2VR's server under #UE-Games, or DM me at @._wesam
 # Credits:
 (This project uses my modified fork of JoeyHodge's UEVR fork, which is based on Praydog's UEVR.)
 
-(uses  a forked version of jbusfield's uevrlib)
+(uses  a forked version of jbusfield's uevrlib, all props go out to them for their powerful library!)
 
 **(fan-made UEVR profile, not affiliated with Starbreeze/Overkill)**
