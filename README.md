@@ -30,6 +30,11 @@ This profile utilizes UEVR's powerful injector to make Payday 3 VR support possi
 * Left-handed support
 
 * Customizable aiming options, including HMD, right weapon, left weapon, and more
+## Controls (Will get to adding an image hopefully soon)
+Shoulder button for grabbing objects
+Eject Mag: X
+Rack Weapon: Non-Dominant controller-trigger
+Activate Phone (Needs to be held): Y
 
 ## Getting Started
 --------
