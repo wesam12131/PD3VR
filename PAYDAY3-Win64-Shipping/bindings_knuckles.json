@@ -57,12 +57,9 @@
                "inputs" : {
                   "click" : {
                      "output" : "/actions/default/in/trigger"
-                  },
-                  "pull" : {
-                     "output" : "/actions/default/in/triggervalue"
                   }
                },
-               "mode" : "trigger",
+               "mode" : "button",
                "path" : "/user/hand/left/input/trigger"
             },
             {
@@ -204,12 +201,9 @@
                "inputs" : {
                   "click" : {
                      "output" : "/actions/default/in/trigger"
-                  },
-                  "pull" : {
-                     "output" : "/actions/default/in/triggervalue"
                   }
                },
-               "mode" : "trigger",
+               "mode" : "button",
                "path" : "/user/hand/right/input/trigger"
             },
             {

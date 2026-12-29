@@ -1,146 +1,94 @@
 local Actions              = {}
-local PD3AnimController    = require("libs/PD3AnimationController")
+local WeaponAnimController = require("libs/WeaponAnimationController")
 local attachments          = require("libs/attachments")
 local uevrUtils            = require("libs/uevr_utils")
 local controllers          = require('libs/controllers')
 local animation            = require("libs/animation")
 local PD3UserConfig        = require("libs/config/PD3UserConfig")
 local handsAnimation       = require("libs/hands_animation")
-local ik                   = require("libs/ik")
-local input                = require("libs/input")
-
-local EmptyCycleProperties = { "bIsEmptyCycleNeeded", "bIsCycleNeeded", "bIsLeftCycleNeeded" }
-
 local pawn
 local attributeSet
-local ExperimentalModule
-local isInitialized        = false
 
 
+-- needed to avoid circularly requiring other modules, until I get a third party script or something I'll stick to this
 function Actions.Init(experimentalModule)
-    pawn = uevrUtils.get_local_pawn()
+    pawn = uevrUtils:get_local_pawn()
     attributeSet = pawn.PlayerAttributeSet
     ExperimentalModule = experimentalModule
-    isInitialized = false
 end
 
-function resetEmptyCycle()
-    -- Essentially, ReplicatedReloadState is an array consisting of 3 elements (Primary,Secondary,Overkill)
-    -- Only one is natively accessed in lua for some reason
-    -- used to be c++ but I don't want it to break later on so here it is in lua, I'll keep the C++ implementation incase this doesn't work for multiplayer
+local function resetEmptyCycle()
+    -- Secondaries require this dispatch, how it works is a headache that I don't even want to wrap my head around
+    -- but in all basicality from what I understood, in secondaries whilst GA_Reload is restricted,
+    -- a bool called bisemptycycleneeded is stuck to 1
+    -- you can never do anything, even if you set it back to 0
+    -- the game waits for a specific sequence or transition to return the gun back to normal (0x0B)
 
-    local currentReloadState        = pawn.ReplicatedReloadState
-    local slot                      = pawn.CurrentEquippableIndex
-
-    local ReloadStateStruct         = uevr.api:find_uobject("ScriptStruct /Script/Starbreeze.SBZReplicatedReloadState")
-    :as_struct()
-    local CombinedReloadStateStruct = uevr.api:find_uobject("ScriptStruct /Script/Starbreeze.SBZCombinedReloadState")
-    :as_struct()
-
-    local ReloadStateSize           = ReloadStateStruct:get_properties_size()
-    local slotSize                  = CombinedReloadStateStruct:get_properties_size()
-
-    local arrayOffset               = ReloadStateStruct:find_property("Array"):get_offset()
-    local base                      = arrayOffset + slot * slotSize
-
-
-    for _, name in ipairs(EmptyCycleProperties) do
-        currentReloadState:write_byte(
-            base + CombinedReloadStateStruct:find_property(name):get_offset(), 0)
-    end
-
+    uevr.api:dispatch_custom_event("ResetReloadCycleNative", "")
     pawn.CurrentEquippable.bIsEmpty = false
     pawn.CurrentEquippable.bIsReloading = false
-    -- uevr.api:dispatch_custom_event("ResetReloadCycleNative", "")
+    pawn.ReplicatedReloadState.Array.bIsEmptyCycleNeeded = false
+    pawn.ReplicatedReloadState.Array.bIsCycleNeeded = false
 end
-
--- Weaponslot: "Primary" | "Secondary"
---
--- AmmoType: "Loaded" "Inventory"
-function Actions:GetWeaponAmmo(WeaponSlot, AmmoType)
-    return attributeSet[WeaponSlot .. "EquippableAmmo" .. AmmoType].CurrentValue
-end
-
--- Weaponslot: "Primary" | "Secondary"
---
--- AmmoType: "Loaded" "Inventory"
---
--- newValue: number value
-function Actions:SetWeaponAmmo(WeaponSlot, AmmoType, newValue)
-    if AmmoType == "Loaded" and Actions:GetWeaponAmmo(WeaponSlot, "Loaded") == 0 and newValue ~= 0 then resetEmptyCycle() end
-    attributeSet["Multicast_Set" .. WeaponSlot .. "EquippableAmmo" .. AmmoType](attributeSet, newValue)
-end
-
 -- Handles both inserting a mag (first if clause) and grabbing mag out of the well
+
 function Actions:Reload(HandState, HandModel, WeaponState, Handed, ReloadType)
     local MagazineState = WeaponState.MagazineState
-
+    local setWeaponLoadedAmmo = attributeSet["Multicast_Set" .. WeaponState.Slot .. "EquippableAmmoLoaded"]
+    local setWeaponInventoryAmmo = attributeSet["Multicast_Set" .. WeaponState.Slot .. "EquippableAmmoInventory"]
+    --if not PD3UserConfig.Settings["IsCalibrating"]  then
     if ReloadType == "Manual" then
-        if HandState.CurrentAction == "HoldingMag" and HandState.CurrentItem
-            and (MagazineState.State == "Grabbed" or MagazineState.State == "Dropped" or WeaponState.CycleMode == "Pump") then             -- Reload logic
-
+        if HandState.CurrentAction == "HoldingMag" and HandState.CurrentItem and (MagazineState.State == "Grabbed" or MagazineState.State == "Dropped") then     -- Reload logic
+            HandedString = Handed == 0 and "Left" or "Right"
 
             -- check mag distance from actual mag
             -- if close enough and orienting mostly the same as the other mag, ,unattach the prop mag,destroy it, show the actual mag
             -- don't rely on starbreeze's reloading system, do it yourself
 
             local EquippableConfigData = pawn.CurrentEquippableConfig.EquippableData
-            --local MaxLoadedMag = EquippableConfigData.FireData.AmmoLoadedMax     -- total in loaded
-            local MinLoadedMag = WeaponState.MagazineState.MaxMagazineCapacity
-            local ReserveTotal = Actions:GetWeaponAmmo(WeaponState.Slot, "Inventory")
-            local currentInMag = Actions:GetWeaponAmmo(WeaponState.Slot, "Loaded")
-
+            local MaxLoaded = EquippableConfigData.FireData.AmmoLoadedMax     -- total in loaded
+            local ReserveTotal = attributeSet[WeaponState.Slot .. "EquippableAmmoInventory"].CurrentValue
+            local currentInMag = attributeSet[WeaponState.Slot .. "EquippableAmmoLoaded"].CurrentValue
             local TotalInMag = MagazineState.LastMagazineGrabbedCapacity ~= 0 and
                 MagazineState.LastMagazineGrabbedCapacity
                 or 0
-            local newMagTotal = math.min(MinLoadedMag,
+            local newMagTotal = math.min(MaxLoaded,
                 MagazineState.LastMagazineGrabbedCapacity ~= 0 and MagazineState.LastMagazineGrabbedCapacity or
                 TotalInMag + ReserveTotal)
 
             local newReserve = math.max(0, ReserveTotal - (newMagTotal - TotalInMag))
 
-            attachments.detachGripAttachments(Handed)
+            attachments.detach(HandState.CurrentItem, nil, nil, nil, true, true)
             SetMeshVisibility({ HandState.CurrentItem }, false)
             SetMeshVisibility({ MagazineState.Model }, true)
-            Actions:Unequip(HandState, WeaponState, Handed,
+            Actions:Unequip(HandState, WeaponState, HandModel, Handed,
                 { CollisionEnabled = false, DestroyCurrentItem = true })
             local isMagEmpty = currentInMag <= 0
             local isMagGrabbedEmpty = MagazineState.LastMagazineGrabbedCapacity <= 0
-            local isAdditive = WeaponState.IsCyclePerRound
 
-
-
-            if isMagEmpty and not PD3UserConfig.Settings["AutoChamber"]
-                and (isMagGrabbedEmpty or WeaponState.State == "Unloaded") then
-                Actions:SetWeaponAmmo(WeaponState.Slot, "Inventory", newReserve)
-
+            if isMagEmpty and isMagGrabbedEmpty and not PD3UserConfig.Settings["AutoChamber"] then
+                setWeaponInventoryAmmo(attributeSet, newReserve)
                 MagazineState.LastMagazineGrabbedCapacity = newMagTotal
                 WeaponState.State = "Unloaded"
-            elseif isAdditive and not isMagEmpty then
-                local maxLoaded = pawn.CurrentEquippableConfig.EquippableData.FireData.AmmoLoadedMax
-                if ReserveTotal > 0 and currentInMag < maxLoaded then
-                    resetEmptyCycle()
-                    Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", currentInMag + 1)
-                    Actions:SetWeaponAmmo(WeaponState.Slot, "Inventory", ReserveTotal - 1)
-                end
-                MagazineState.LastMagazineGrabbedCapacity = 0
             elseif isMagEmpty and isMagGrabbedEmpty and PD3UserConfig.Settings["AutoChamber"] then
                 resetEmptyCycle()
-                Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", newMagTotal)
-                Actions:SetWeaponAmmo(WeaponState.Slot, "Inventory", newReserve)
-                MagazineState.LastMagazineGrabbedCapacity = 0
+                setWeaponLoadedAmmo(attributeSet, newMagTotal)
+                setWeaponInventoryAmmo(attributeSet, newReserve)
             elseif not (isMagEmpty and isMagGrabbedEmpty) or PD3UserConfig.Settings["AutoChamber"] then
                 --cause emptycycle is initiated automatically and the VR player can't replicate it
+                print("last")
                 resetEmptyCycle()
-                Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", newMagTotal)
-                Actions:SetWeaponAmmo(WeaponState.Slot, "Inventory", newReserve)
-                MagazineState.LastMagazineGrabbedCapacity = 0
+                -- attributeSet:Multicast_SetEquippableAmmoInventoryLoaded(1, WeaponState.MagazineState.LastMagazineGrabbedCapacity, attributeSet.SecondaryEquippableAmmoInventory.CurrentValue)
+                setWeaponLoadedAmmo(attributeSet, newMagTotal)
+                setWeaponInventoryAmmo(attributeSet, newReserve)
                 WeaponState.State = "Chambered"
             end
 
-            --        resetEmptyCycle()
+            resetEmptyCycle()
             MagazineState.LastGrabbedMag = 0
+            print(newMagTotal, newReserve)
             MagazineState.State = ""
+            WeaponAnimController.ApplyHandPose(HandModel, HandedString, "OriginalPose", WeaponState.Name)
         else
             -- Grab mag out of magwell
 
@@ -154,33 +102,34 @@ function Actions:Reload(HandState, HandModel, WeaponState, Handed, ReloadType)
                     HandState.IsAttached = false
                     handsAnimation.resetHandAnimations(Handed)
                     handsAnimation.setHoldingAttachment(Handed, false)
+
                 end
 
                 SetMeshVisibility({ MagazineState.Model }, false)
 
-                Actions:Equip(WeaponState, HandState, Handed,
+                Actions:Equip(WeaponState, HandState, HandModel, Handed,
                     { Pose = "ReloadPose", Prop = MagazineState.Model })
 
                 -- Equip the PropMag
                 WeaponState.State = "Unloaded"
                 MagazineState.State = "Grabbed"
                 HandState.CurrentAction = "HoldingMag"
-                if pawn.CurrentEquippable.AmmoLoaded > 0 or MagazineState.LastMagazineGrabbedCapacity <= 0 then
-                    MagazineState.LastMagazineGrabbedCapacity = math.max(0,
-                        Actions:GetWeaponAmmo(WeaponState.Slot, "Loaded"))
-                end
-                if pawn.CurrentEquippable.AmmoLoaded > 0 then Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", 1.0) end
-            else             -- shotguns will need straight up a slug grab and an insert, Dynamic grab system?
+                MagazineState.LastMagazineGrabbedCapacity = math.max(0,
+                    attributeSet[WeaponState.Slot .. "EquippableAmmoLoaded"].CurrentValue)
+
+                print('ammoloaded', pawn.CurrentEquippable.AmmoLoaded)
+                if pawn.CurrentEquippable.AmmoLoaded > 0 then setWeaponLoadedAmmo(attributeSet, 1.0) end
+            else     -- shotguns will need straight up a slug grab and an insert, Dynamic grab system?
 
             end
         end
     elseif ReloadType == "AutomaticEjection" then
-        local PropMag
-        local PropMag = autoCreateMesh(MagazineState.Model, { parent = pawn, useDefaultPose = false })
-
-
-
+        local PropMag = uevrUtils.createSkeletalMeshComponent(MagazineState.Model.SkeletalMesh, {
+            parent = pawn,
+            useDefaultPose = false
+        })
         QueueForGC(PropMag)
+        -- attrSet["Multicast_Set"..WeaponState.Slot.."EquippableAmmoLoaded"](1.0)
 
         SetMeshVisibility({ MagazineState.Model }, false)
         SetMeshVisibility({ PropMag }, true)
@@ -189,21 +138,18 @@ function Actions:Reload(HandState, HandModel, WeaponState, Handed, ReloadType)
 
         local downDir = kismet_math_library:NegateVector(kismet_math_library:GetUpVector(PropMag:K2_GetComponentRotation()))
 
-        -- If proxy, apply to its proxy, if not then apply it to propmag
-        local ImpulseMesh = SetMeshCollision(PropMag, true) or PropMag
-        ScheduleActorDespawn(PropMag, 30, "None")
-        if ImpulseMesh ~= PropMag then ScheduleActorDespawn(ImpulseMesh, 30, "None") end
+        SetMeshCollision(PropMag, true)
 
 
-        ImpulseMesh:AddImpulse(downDir * 300, uevrUtils.fname_from_string(""), true)
+        PropMag:AddImpulse(downDir * 300, uevrUtils.fname_from_string(""), true)
         MagazineState.State = "Dropped"
-        MagazineState.LastMagazineGrabbedCapacity = 0
         WeaponState.State = "Unloaded"
 
         if pawn.CurrentEquippable.AmmoLoaded > 0 then
-            Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", 1.0)
+            setWeaponLoadedAmmo(attributeSet, 1.0)
         else
-            Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", 0.0)
+            print("set to 0")
+            setWeaponLoadedAmmo(attributeSet, 0.0)
         end
         -- later stop it?
         -- after lerping it to said position
@@ -211,142 +157,85 @@ function Actions:Reload(HandState, HandModel, WeaponState, Handed, ReloadType)
     --end
 end
 
-local function moveBoltGroup(WeaponState, rackedBone, xOffset)
-    local gunPos = WeaponState.Model:K2_GetComponentToWorld()
-    for _, bone in ipairs(WeaponState.BoltBones or {}) do
-        local actualBone = animation.findBoneFName(WeaponState.Model, bone)
-        local loc = kismet_math_library:InverseTransformLocation(gunPos, WeaponState.Model:GetSocketLocation(actualBone))
-        loc.X = loc.X + xOffset
-        WeaponState.FakeModel:SetBoneLocationByName(actualBone, kismet_math_library:TransformLocation(gunPos, loc))
-    end
-end
-
-
--- Handles manual bolting, auto-firing bolts (because SBZ doesn't animate some gun bolts and they do to some and somehow I broke the ones that DO animate soooo
--- really fun shit)
 function Actions:BoltWeapon(HandState, WeaponState, HandModel, HandedIndex, currentState, boltBone, boltType)
     local MagazineState = WeaponState.MagazineState
     if boltType == "Manual" and currentState == "Grab" then
-        -- if its a bolt bone, it should already be attached from prior,
+        AttachHandAccurate(
+            HandedIndex,
+            ExperimentalModule.VRState.BaseModel,
+            WeaponState.FakeModel,
+            boltBone,
+            { 0, 0, 0 },
+            HandedIndexToString(HandedIndex),
+            "PalmSurface"
+        )
+        handsAnimation.setAutoHandleInput(false)
+        handsAnimation.handleInputForHands(GetLastState(), handsAnimation.getHoldingAttachment(Handed.Right),
+            handsAnimation.getHoldingAttachment(HandedIndex),
+            HandedIndex, false, true)
 
-        uevrUtils.destroyDeferral("AutoBoltMovement")
-        uevrUtils.destroyDeferral("BoltSettle")
-        if WeaponState.CycleMode ~= "Pump" then
-            AttachHandAccurate(
-                HandedIndex,
-                ExperimentalModule.VRState.BaseModel,
-                WeaponState.FakeModel,
-                boltBone,
-                HandedIndex == 0 and { 17.5, 0, 90 } or { 42.5, 0, 90 },
-                nil,
-                HandedIndexToString(HandedIndex),
-                "PalmSurface"
-            )
-
-            handsAnimation.setAutoHandleInput(false)
-            handsAnimation.resetHandAnimations(HandedIndex)
-            handsAnimation.handleInputForHands(
-                GetLastState(),
-                handsAnimation.getHoldingAttachment(Handed.Right),
-                handsAnimation.getHoldingAttachment(Handed.Left),
-                true,
-                false,
-                true
-            )
-
-            moveBoltGroup(WeaponState, boltBone, 0)
-        else
-            local boneFName = uevrUtils.fname_from_string(boltBone)
-            local lastX, still, moved = nil, 0, false
-            local startTime = os.clock()
-            loopUntil("BoltSettle", 16, function()
-                if not uevrUtils.getValid(WeaponState.Model) then return false end
-                moveBoltGroup(WeaponState, boltBone, 0)
-                local x = WeaponState.Model:GetSocketTransform(boneFName, 2).Translation.X
-                if lastX and math.abs(x - lastX) >= 0.01 then
-                    moved, still = true, 0
-                else
-                    still = still + 1
-                end
-                lastX = x
-                -- game anim playing: follow it until it settles; nothing moving: hand over after ~50 ms
-                if still >= (moved and 10 or 3) or os.clock() - startTime > 2 then return false end
-            end)
-        end
-
-
-
+        handsAnimation.setHoldingAttachment(HandedIndex, true)
 
         HandState.IsAttached = true
         HandState.CurrentAction = "HoldingBolt"
 
-        WeaponState.FakeModel:SetBoneLocationByName(uevrUtils.fname_from_string(boltBone),
+        local forward = WeaponState.Model:GetForwardVector()
+        local handleWorld = WeaponState.Model:GetSocketLocation(uevrUtils.fname_from_string(boltBone))
+        local bodyWorld = WeaponState.Model:GetSocketLocation(uevrUtils.fname_from_string("Body"))
+        local forward = WeaponState.Model:GetForwardVector()
+        local handleLocal = (handleWorld.X * forward.X) + (handleWorld.Y * forward.Y) + (handleWorld.Z * forward.Z)
+        local bodyLocal = (bodyWorld.X * forward.X) + (bodyWorld.Y * forward.Y) + (bodyWorld.Z * forward.Z)
+        local travel = math.abs(handleLocal - bodyLocal)
+        local maxX = handleWorld.X
+        local minX = handleWorld.X - travel
+
+        WeaponState.FakeModel:SetBoneLocationByName(uevrUtils.fname_from_string( boltBone),
             WeaponState.Model:GetSocketLocation(uevrUtils.fname_from_string(boltBone)))
         WeaponState.FakeModel:UnHideBoneByName(uevrUtils.fname_from_string(boltBone))
-
-
-        SetBoneVisibility(WeaponState.Model, WeaponState.BoltBones, false)
-        SetBoneVisibility(WeaponState.FakeModel, WeaponState.BoltBones, true)
-        SetBoneVisibility(WeaponState.Model, { boltBone }, false)
-        local lastControllerLocal = kismet_math_library:InverseTransformLocation(
-            WeaponState.Model:K2_GetComponentToWorld(), controllers.getControllerLocation(HandedIndex))
+        local lastControllerPos = controllers.getControllerLocation(HandedIndex)
 
         SlidBackFully = false
-        loopUntil("Bolting", 20, function()
-            local currentInMag = Actions:GetWeaponAmmo(WeaponState.Slot, "Loaded")
+        loopUntil("BoltTest", 80, function()
+            local currentInMag = attributeSet[WeaponState.Slot .. "EquippableAmmoLoaded"].CurrentValue
             local controllerPos = controllers.getControllerLocation(HandedIndex)
-            if lastControllerLocal then
-                local worldTransform = WeaponState.Model:K2_GetComponentToWorld()
-                local boneFName = uevrUtils.fname_from_string(boltBone)
+            if lastControllerPos then
+                local forward = WeaponState.Model:GetForwardVector()
+                local worldDeltaX = controllerPos.X - lastControllerPos.X
+                local worldDeltaY = controllerPos.Y - lastControllerPos.Y
+                local worldDeltaZ = controllerPos.Z - lastControllerPos.Z
+                local delta = (worldDeltaX * forward.X) + (worldDeltaY * forward.Y) + (worldDeltaZ * forward.Z)
 
-                local handLocal = kismet_math_library:InverseTransformLocation(worldTransform, controllerPos)
-                local handleLocal = WeaponState.Model:GetSocketTransform(boneFName, 2).Translation.X
-                local bodyLocal = handleLocal + (WeaponState.BoltTravelX or 0)
-
-                local delta = handLocal.X - lastControllerLocal.X
-                local travel = math.abs(bodyLocal - handleLocal)
-                local lo, hi = math.min(handleLocal, bodyLocal), math.max(handleLocal, bodyLocal)
-
-                local position = kismet_math_library:InverseTransformLocation(worldTransform,
-                    WeaponState.FakeModel:GetSocketLocation(boneFName))
-                local posLocal = position.X
-                local newLocal = math.max(lo, math.min(hi, posLocal + delta))
-                local boltProgress = travel > 0 and math.abs(newLocal - handleLocal) / travel or 0
-
-                --.MaxBoltTravel is a location socket loc in local space
-                if boltProgress >= 0.9 then SlidBackFully = true end
-
+                -- recalculate bounds every tick so moving the weapon doesn't drift the bolt
+                local handleWorld = WeaponState.Model:GetSocketLocation(uevrUtils.fname_from_string(boltBone))
+                local bodyWorld = WeaponState.Model:GetSocketLocation(uevrUtils.fname_from_string("Body"))
+                local handleLocal = (handleWorld.X * forward.X) + (handleWorld.Y * forward.Y) +
+                    (handleWorld.Z * forward.Z)
+                local bodyLocal = (bodyWorld.X * forward.X) + (bodyWorld.Y * forward.Y) + (bodyWorld.Z * forward.Z)
+                local travel = math.abs(handleLocal - bodyLocal)
+                local position = WeaponState.FakeModel:GetSocketLocation(uevrUtils.fname_from_string(boltBone))
+                local posLocal = (position.X * forward.X) + (position.Y * forward.Y) + (position.Z * forward.Z)
+                local newLocal = math.max(handleLocal - travel, math.min(handleLocal, posLocal + delta))
+                local diff = newLocal - posLocal
+                local boltProgress = math.max(0, math.min(1, (handleLocal - posLocal) / travel))
+                if boltProgress >= 0.9 then
+                    SlidBackFully = true
+                end
 
                 if boltProgress <= 0 and (WeaponState.State == "Unloaded" and currentInMag == 0 or currentInMag == 0) and SlidBackFully then
-                    -- resetEmptyCycle()
-                    if not WeaponState.IsCyclePerRound then
-                        Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded",
-                            WeaponState.MagazineState.LastMagazineGrabbedCapacity)
-                        MagazineState.LastMagazineGrabbedCapacity = 0
-                    elseif MagazineState.LastMagazineGrabbedCapacity > 0 then     -- shotgun and pending bullet
-                        resetEmptyCycle()
-                        Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", MagazineState.LastMagazineGrabbedCapacity)
-                        MagazineState.LastMagazineGrabbedCapacity = 0
-                        WeaponState.State = "Loaded"
-                    end
+                    resetEmptyCycle()
+                    attributeSet["Multicast_Set" .. WeaponState.Slot .. "EquippableAmmoLoaded"](attributeSet,
+                        WeaponState.MagazineState.LastMagazineGrabbedCapacity)
+                    MagazineState.LastMagazineGrabbedCapacity = 0
+                    print("bolt thing")
                     WeaponState.State = "Loaded"
                 elseif boltProgress <= 0 and currentInMag >= 0 and SlidBackFully then
-                    if not WeaponState.IsCyclePerRound then
-                        WeaponState.State = "Loaded"
-                    else
-                        RestrictAbilities(false, { "GA_PlayerEndCycle" })
-                        uevr.api:dispatch_custom_event("ActivateAbility", "GA_PlayerEndCycleReload")
-                        WeaponState.State = "Loaded"
-                    end
-                elseif boltProgress >= 0.75 and WeaponState.State ~= "Unloaded" and currentInMag >= 1 then
+                    WeaponState.State = "Loaded"
+                elseif boltProgress >= 0.8 and WeaponState.State ~= "Unloaded" and currentInMag >= 1 then
                     WeaponState.State = "Unloaded"
                     SlidBackFully = true
                     for i, v in pairs(WeaponState.Parts) do
                         if v and v:get_full_name():find("Ammo") then
-                            -- Needs two branches, one for actual reloads and one for IsCyclePerRound
-                            -- Actual reloads stays but iscycleperround needs to:
-                            -- eject actual mag, and only unlock GA_Fire when loaded and slidback fully
-                            local newBullet = autoCreateMesh(v)
+                            local newBullet = uevrUtils.createStaticMeshComponent(v)
                             local shellLoc = WeaponState.Model:GetSocketLocation(uevrUtils.fname_from_string("L_Shell"))
                             local shellRot = WeaponState.Model:GetSocketRotation(uevrUtils.fname_from_string("L_Shell"))
                             local meshProxy = SetMeshCollision(newBullet, true)
@@ -356,296 +245,108 @@ function Actions:BoltWeapon(HandState, WeaponState, HandModel, HandedIndex, curr
 
                             QueueForGC(newBullet)
                             ScheduleActorDespawn(meshProxy, 15, "None")
-                            Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded",
-                                currentInMag - 1 == 0 and 0 or currentInMag - 1)
+                            attributeSet["Multicast_Set" .. WeaponState.Slot .. "EquippableAmmoLoaded"]
+                            (attributeSet, currentInMag - 1 == 0 and 0 or currentInMag - 1)
                         end
                     end
                 end
-                if boltProgress <= 0 and SlidBackFully then
-                    SlidBackFully = false
-                end
-
                 ---------
-
-                WeaponState.FakeModel:SetBoneLocationByName(boneFName,
-                    kismet_math_library:TransformLocation(worldTransform,
-                        uevrUtils.vector_3f(newLocal, position.Y, position.Z)))
-
-                moveBoltGroup(WeaponState, boltBone, newLocal - handleLocal)
+                WeaponState.FakeModel:SetBoneLocationByName(
+                    uevrUtils.fname_from_string(boltBone),
+                    uevrUtils.vector_3f(
+                        position.X + forward.X * diff,
+                        position.Y + forward.Y * diff,
+                        position.Z + forward.Z * diff))
             end
-
             -- Set offset of the connection so that it updates fast
-            lastControllerLocal = kismet_math_library:InverseTransformLocation(
-                WeaponState.Model:K2_GetComponentToWorld(), controllers.getControllerLocation(HandedIndex))
-        end)
-    elseif currentState == "Auto" then
-        uevrUtils.destroyDeferral("AutoBoltMovement")
-        uevrUtils.destroyDeferral("BoltSettle")
-        -- need to factor in if the person grabs mid shot need to be ignored
-        SetBoneVisibility(WeaponState.Model, WeaponState.BoltBones, false)
-        SetBoneVisibility(WeaponState.FakeModel, WeaponState.BoltBones, true)
-        local alpha = 0
-        local start = os.clock()
-        local fireRate = WeaponState.Equippable.EquippableConfig.EquippableData.FireData.RoundsPerMinute or 0
-        local kick = math.min(60 / fireRate * 0.8, 0.08) * (0.9 + math.random() * 0.2)
-        loopUntil("AutoBoltMovement", 20, function()
-            local alpha = math.min((os.clock() - start) / kick, 1)
-            local amount = 1 - math.abs(2 * alpha - 1) * (0.95 + math.random() * 0.05)
-            moveBoltGroup(WeaponState, boltBone, WeaponState.BoltTravelX * amount)
-            if alpha == 1 then
-                SetBoneVisibility(WeaponState.Model, WeaponState.BoltBones, true)
-                SetBoneVisibility(WeaponState.FakeModel, WeaponState.BoltBones, false)
-                return false
-            end
+            lastControllerPos = controllers.getControllerLocation(HandedIndex)
         end)
     elseif currentState == "Drop" then
         if SlidBackFully then
-            if WeaponState.State == "Unloaded" and MagazineState.LastMagazineGrabbedCapacity > 0 and not WeaponState.IsCyclePerRound then
+            if WeaponState.State == "Unloaded" and MagazineState.LastMagazineGrabbedCapacity > 0 then
                 resetEmptyCycle()
-
-                Actions:SetWeaponAmmo(WeaponState.Slot, "Loaded", MagazineState.LastMagazineGrabbedCapacity)
-            elseif WeaponState.State == "Unloaded" and MagazineState.LastMagazineGrabbedCapacity > 0 and WeaponState.IsCyclePerRound then
-
+                print("unbolting?")
+                attributeSet["Multicast_Set" .. WeaponState.Slot .. "EquippableAmmoLoaded"](attributeSet,
+                    MagazineState.LastMagazineGrabbedCapacity)
+                MagazineState.LastMagazineGrabbedCapacity = 0
+                WeaponState.State = "Loaded"
+            else
+                WeaponState.State = "Loaded"
             end
-            if not WeaponState.IsCyclePerRound then MagazineState.LastMagazineGrabbedCapacity = 0 end
         end
         SlidBackFully = false
-        uevrUtils.destroyDeferral("Bolting")
-
-        moveBoltGroup(WeaponState, boltBone, 0)
-        SetBoneVisibility(WeaponState.Model, WeaponState.BoltBones, true)
-        SetBoneVisibility(WeaponState.FakeModel, WeaponState.BoltBones, false)
-        SetBoneVisibility(WeaponState.Model, { boltBone }, true)
-        SetBoneVisibility(WeaponState.FakeModel, { boltBone }, false)
+        WeaponState.FakeModel:UnHideBoneByName(uevrUtils.fname_from_string(boltBone))
         WeaponState.FakeModel:SetBoneLocationByName(
             uevrUtils.fname_from_string(boltBone),
             WeaponState.Model:GetSocketLocation(
                 uevrUtils.fname_from_string(boltBone)))
+        uevrUtils.destroyDeferral("BoltTest")
+
+        Actions:Unequip(HandState, WeaponState, HandModel, HandedIndex)
 
         handsAnimation.setAutoHandleInput(true)
-        handsAnimation.resetHandAnimations(HandedIndex)
         handsAnimation.setHoldingAttachment(HandedIndex, false)
-        if WeaponState.CycleMode ~= "Pump" then
-            Actions:Unequip(HandState, WeaponState, HandedIndex)
-        end
+        
     end
-end
-
-local throwStrengthMultiplier = 6
-local minimumThrowSpeed       = 300
-
--- could be broken in MP :shrug:
-local function redirectThrownProjectile(throwVelocity, thrownActor, throwingHandIndex, releaseLocation)
-    local frames = 0
-    local handSpeed = math.sqrt(throwVelocity.X ^ 2 + throwVelocity.Y ^ 2 + throwVelocity.Z ^ 2)
-    if handSpeed < 0.0001 then return end                  -- FIX: no swing, nothing to scale (avoids divide by 0)
-
-    uevrUtils.destroyDeferral("RedirectThrow")             -- FIX: a fast second throw doesn't stack loops
-    loopUntil("RedirectThrow", 16, function()
-        frames = frames + 1
-        if frames > 60 or not uevrUtils.validate_object(thrownActor) then return false end
-
-        local projectileMovement = thrownActor.ProjectileMovementComponent
-        if not projectileMovement then return end             -- FIX: not a projectile yet, keep waiting
-
-        local gameVelocity = projectileMovement.Velocity
-        local gameSpeed = math.sqrt(gameVelocity.X ^ 2 + gameVelocity.Y ^ 2 + gameVelocity.Z ^ 2)
-
-        if gameSpeed <= 500 then return end             -- not launched yet, keep waiting
-
-        if releaseLocation then thrownActor:K2_SetActorLocation(releaseLocation, false, reusable_hit_result, true) end
-
-        local targetSpeed = math.max(minimumThrowSpeed, math.min(handSpeed * throwStrengthMultiplier, gameSpeed))
-        -- FIX: keep the game's direction (= your aim mode), only scale speed by your swing
-        projectileMovement.Velocity = uevrUtils.vector(
-            gameVelocity.X / gameSpeed * targetSpeed,
-            gameVelocity.Y / gameSpeed * targetSpeed,
-            gameVelocity.Z / gameSpeed * targetSpeed)
-        return false
-    end)
-end
-
-
-function Actions:ActivateThrowable(throwableState, ASBZThrowable)
-    -- FIX: always set (before, only aim mode 5 set it, so it was nil for 2/3/4)
-    local HandToThrow
-    if throwableState.Config.IsPin then
-        HandToThrow = ExperimentalModule.VRState.PrimaryHandIndex
-    else
-        HandToThrow = ExperimentalModule.VRState.SecondaryHandIndex
-    end
-
-    local preferredAimMode = input.GetAimMethod()
-    if preferredAimMode == input.AimMethod.UEVR then preferredAimMode = nil end            -- UEVR aim mode: leave the game's throw alone
-
-    local function Throw()
-        local wasRestricted = AreAbilitiesRestricted()
-        if wasRestricted then RestrictAbilities(false, { "GA_ThrowItem_C" }) end
-        pawn.AbilitySystem:PressInputID(14)
-        uevrUtils.delay(100, function()
-            pawn.AbilitySystem:ReleaseInputID(14)
-            if wasRestricted and AreAbilitiesRestricted() then
-                RestrictAbilities(true, { "GA_ThrowItem_C" })             -- only put back what we lifted
-            end
-        end)
-    end
-
-    -- FIX: removed the "== 1 then return" that sat before Throw() (UEVR aim mode never threw)
-    -- FIX: removed PD3UserConfig.OverrideSetting (SeekChanges only applies it every 500 ms, too late for a throw)
-
-    -- pin grenades: first call pulls the pin
-    if throwableState.Config.IsPin and throwableState.State ~= "Active" and throwableState.State ~= "Thrown" then
-        Throw()
-        throwableState.State = "Active"
-        return
-    end
-
-    -- FIX: aim with the throwing hand during the throw, applied next tick; HMD keeps aiming with your head
-    if preferredAimMode and preferredAimMode ~= input.AimMethod.HEAD then
-        input.setOverrideAimMethod(HandToThrow == Handed.Right and input.AimMethod.RIGHT_CONTROLLER or
-        input.AimMethod.LEFT_CONTROLLER)
-        uevrUtils.delay(1000, function() input.setOverrideAimMethod(nil) end)             -- always restored
-    end
-
-    if not throwableState.Config.IsPin then Throw() end
-
-    if not preferredAimMode then return end
-
-    -- FIX: uncommented, and reads the throwing hand (was the aim mode number, so nil)
-    local peakVelocity = GetControllerVelocity(HandToThrow, true)
-    if not peakVelocity then return end
-
-    -- FIX: read at release, not 150 ms later
-    local releaseLocation = controllers.getControllerLocation(HandToThrow)
-
-    -- the game throws the grenade that is in hand right now; prefer the live one over a cached reference
-    local liveHeldThrowable = pawn.ReplicatedThrowableArray and pawn.ReplicatedThrowableArray[1]
-    local thrownActor = uevrUtils.validate_object(liveHeldThrowable) and liveHeldThrowable or ASBZThrowable
-
-    uevrUtils.delay(150, function()
-        if uevrUtils.validate_object(thrownActor) then
-            redirectThrownProjectile(peakVelocity, thrownActor, HandToThrow, releaseLocation)
-        end
-        -- FIX: removed OverrideSetting restore (the delay above restores the aim)
-    end)
-end
-
-local peak = 0
-local RecoilOffset = { Pitch = 0, Yaw = 0, LastUpdated = 0 }
-local RecoveryRate = 0.9
-local RecoverySpeed = 2
--- local Scale= 1
-local recoveryStartTime = nil
-local lastTickTime = nil
-local lastShot = nil
-local isRecoilEnabled = false
-
-
-function Actions:EnableRecoil(isEnabled)
-    if not isInitialized then
-        isInitialized = true
-
-        local function interceptRecoil()
-            if not isRecoilEnabled then return end
-            if not lastShot or os.clock() - lastShot >= 0.2 then
-                input.resetRecoil()
-                peak = 0
-            end
-            lastShot = os.clock()
-            recoveryStartTime = nil
-
-            uevrUtils.destroyDeferral("CaptureRecoil")
-            loopUntil("CaptureRecoil", 10, function()
-                if not isRecoilEnabled then return end
-                local p, y = input.getRecoil()
-                local now = os.clock()
-                local sinceShot = now - lastShot
-
-                peak = math.max(peak, p)
-
-                if sinceShot <= 0.3 then
-                    RecoilOffset.Pitch, RecoilOffset.Yaw = p, y
-                    recoveryStartTime = nil
-                else
-                    if recoveryStartTime == nil then recoveryStartTime = now end
-                    local recoveryElapsed = now - recoveryStartTime
-
-
-                    local accel = math.exp(-RecoverySpeed * recoveryElapsed)
-                    RecoilOffset.Pitch = p * accel
-                    RecoilOffset.Yaw = y * accel
-
-                    if p <= 0 or math.abs(RecoilOffset.Pitch) < 0.01 then
-                        input.resetRecoil()
-                        RecoilOffset.Pitch, RecoilOffset.Yaw = 0, 0
-                        peak = 0
-                        return false
-                    end
-                end
-            end)
-        end
-
-        ik.setTargetModifier(function(hand, loc, rot)
-            if not isRecoilEnabled then return end
-
-            if hand ~= ExperimentalModule.VRState.PrimaryHandIndex then return end
-
-            if ExperimentalModule.VRState.HandStates[HandedIndexToString(hand) .. "State"].CurrentAction ~= "HoldingWeapon" then return end
-            if RecoilOffset.Pitch == 0 and RecoilOffset.Yaw == 0 then return end
-
-
-            local s = (ExperimentalModule.VRState.HandStates[HandedIndexToString(ExperimentalModule.VRState.SecondaryHandIndex) .. "State"].CurrentAction == "HoldingWeapon" and 0.5 or 1.0)
-            local kick = uevrUtils.rotator(RecoilOffset.Pitch * s, RecoilOffset.Yaw * s, 0)
-            return loc, kismet_math_library:ComposeRotators(kick, rot)
-        end)
-
-        RegisterGASActivation("GA_Fire", "On", false, interceptRecoil)
-    end
-
-
-    isRecoilEnabled = isEnabled
 end
 
 -- Handles equipping a  weapon or  a prop
-function Actions:Equip(WeaponState, HandState, Handed, settings)
+function Actions:Equip(WeaponState, HandState, HandModel, Handed, settings)
     settings               = settings or {}
-    WeaponState            = WeaponState or {}
+    WeaponState =             WeaponState or {}
     local Prop             = settings.Prop
-    local PropName         = settings.PropName
+    local PropName =         settings.PropName
     local Pose             = settings.Pose or "GripPose"
     local CollisionEnabled = settings.CollisionEnabled or false
     local KeepRotation     = settings.KeepRotation and 1 or 2
     local useOriginalProp  = settings.UseOriginalProp or false
-    local PoseMesh         = ExperimentalModule.VRState.HandModel       -- fingers you see
-    local AttachMesh       = ExperimentalModule.VRState.BaseModel       -- where props hang
     -- if not  PD3UserConfig.Settings["isCalibrating"] then
-    local newProp                = nil
+    newProp                = nil
     local MagazineState    = WeaponState and WeaponState.MagazineState
     local HandedName       = HandedIndexToString(Handed)
-
-    if not Prop then             -- Weapon meshs hould already be attached
+    resetEmptyCycle()
+    if not Prop then     -- Weapon meshs hould already be attached
+        WeaponAnimController.ApplyHandPose(HandModel, HandedName, Pose, WeaponState.Name)
         HandState.CurrentAction = "HoldingWeapon"
-        SetMeshVisibility({ pawn.CurrentEquippable.Mesh, WeaponState.Model }, true)
+        SetMeshVisibility({ pawn.CurrentEquippable.Mesh }, true)
         WeaponState.MagazineState.LastMagazineGrabbedCapacity = 0
         RestrictAbilities(true)
-        RestrictAbilities(false, { "GA_Fire" })
         -- Switch to secondary/primary
     elseif Prop then
         if not useOriginalProp then
-            local propType = Prop:get_class():get_fname():to_string()
-            newProp = autoCreateMesh(Prop, { parent = pawn, useDefaultPose = false }, "SkeletalMesh")
+          local propType = Prop:get_class():get_fname():to_string()
+          print(propType)
+          if propType:find("StaticMeshComponent") then
+            local mesh
+            local IsAsset = Prop.StaticMesh:get_class():get_fname():to_string() == "StaticMesh"
+            if IsAsset then mesh =  Prop.StaticMesh  else mesh = Prop.StaticMesh.StaticMesh end
+              newProp = uevrUtils.createStaticMeshComponent(mesh, {
+                parent = pawn,
+                useDefaultPose = false
+            })
+            
+          elseif propType:find("SkeletalMeshComponent") or propType:find("PoseableMeshComponent")  then
+ 
+              newProp = uevrUtils.createSkeletalMeshComponent(Prop.SkeletalMesh, {
+                parent = pawn,
+                useDefaultPose = false
+            })
+                    newProp:K2_SetWorldLocationAndRotation(Prop:K2_GetComponentLocation(),
+            Prop:K2_GetComponentRotation(), false, reusable_hit_result, false)
+          end
         else
             newProp = Prop
         end
-
         QueueForGC(newProp)
 
 
         if CollisionEnabled then SetMeshCollision(newProp, true) end
 
+        -- lefthandweapon bone already flips the mag up so all we need is to get the depth of the palm and correct the relative Y offset
         SetMeshVisibility({ newProp }, true)
+      --  newProp:K2_DetachFromComponent(0)
         newProp:K2_AttachToComponent(
-            AttachMesh,
+            HandModel,
             uevrUtils.fname_from_string(HandedName .. "Weapon"),
             2,
             KeepRotation,
@@ -653,141 +354,119 @@ function Actions:Equip(WeaponState, HandState, Handed, settings)
             true
         )
 
-        if not PropName or PropName and not (PropName:find("Grenade") or PropName:find("Knife")) then
-            -- the function returns the hand to object offset, so negate it for the opposite
-            local DynHandOffset = CalculateDynamicHandOffset(
-                AttachMesh,
-                HandedName:find("Right") and "Right" or "Left",
-                AttachMesh,
-                HandedName .. "Weapon",
-                HandedName .. "Weapon",
-                "PalmSurface")
-
-            newProp:K2_SetRelativeLocation(uevrUtils.vector_3f(-DynHandOffset[1], -DynHandOffset[2], -DynHandOffset[3]),
-                false, reusable_hit_result, false)
-            -- the above only corrects it but its origin point can be its top point so it looks like the head of the item is at the palm and the rest is dangling
-            -- instead of the item looking like its gripped by its center, so this corrects it
-
-            local asset = newProp.GetSkeletalMeshAsset and newProp:GetSkeletalMeshAsset()
-            if asset then
-                local boundsOrigin, worldTransform = asset:GetImportedBounds().Origin, newProp:K2_GetComponentToWorld()
-
-                local centerOffset = kismet_math_library:TransformLocation(worldTransform,
-                        uevrUtils.vector_3f(boundsOrigin.X, boundsOrigin.Y, boundsOrigin.Z))
-                    - kismet_math_library:TransformLocation(worldTransform, uevrUtils.vector_3f(0, 0, 0))
-                newProp:K2_AddWorldOffset(centerOffset * -1, false, reusable_hit_result, false)
-            end
+        -- as a last resort, put it in lefthandinmiddle, calculate delta from prop pos to the other hand thats in the calcpalm equation and bom
+        -- just give mags nudges I really don't care at this point I've tried every feasible solution, unkless theres some FOV offset
+        -- Temporary until I have time to create AttachToHandAccurate
+        -- this pushes it forward because elfthandweapon is buried
+        --newProp.RelativeLocation.Y = 3
+        if PD3UserConfig.Settings["PreferredHand"] == 0 then
+            newProp.RelativeLocation.Y = -3
+            newProp.RelativeLocation.Z = -3
+        else
+            newProp.RelativeLocation.Z = 3
+            newProp.RelativeLocation.Y = 2
         end
+
+        
     end
 
-
     handsAnimation.setHoldingAttachment(Handed, true)
-    PD3AnimController.ApplyHandPose({ TargetMesh = PoseMesh, AnimSlot = HandedName, Pose = Pose, PoseType = "Rotation", ObjectName =
-    WeaponState and WeaponState.Name or PropName })
-
+    WeaponAnimController.ApplyHandPose(HandModel, HandedName, Pose, WeaponState and WeaponState.Name or PropName)
     HandState.CurrentItem = newProp or WeaponState.Model
+    -- print("set to ", HandState.CurrentItem, newProp, WeaponState.Model)
+    -- end
 end
 
 -- unequipping a prop/weapon and resetting weaponstate
-function Actions:Unequip(HandState, WeaponState, Handed, settings)
+function Actions:Unequip(HandState, WeaponState, VRHandModel, Handed, settings)
     settings                 = settings or {}
-    WeaponState              = WeaponState or {}
-    local propName           = settings.PropName
+    WeaponState =             WeaponState or {}
+    local CurrentPose        = settings.Pose or "GripPose"
+    local propName =            settings.PropName
     local CollisionEnabled   = settings.CollisionEnabled or false
     local DestroyCurrentItem = settings.DestroyCurrentItem or false
-    local PoseMesh           = ExperimentalModule.VRState.HandModel
-    local AttachMesh         = ExperimentalModule.VRState.BaseModel
     local HandedName         = HandedIndexToString(Handed)
     local MagazineState      = WeaponState and WeaponState.MagazineState or nil
 
     if WeaponState and HandState.CurrentItem == WeaponState.Model and Handed == PD3UserConfig.Settings["PreferredHand"] then
         WeaponState.State = ""
-
         --MagazineState.State = ""
-
-        -- the OVK actor gets replaced by the game, so drop its cache and fake model
-        if WeaponState.Slot == "Overkill" then
-            if WeaponState.FakeModel and uevrUtils.getValid(WeaponState.FakeModel) then
-                WeaponState.FakeModel:K2_DestroyComponent()
-            end
-            WeaponState.Model, WeaponState.FakeModel = nil, nil
+        SetMeshVisibility({ ExperimentalModule.Weapons.Current }, false)
+        if uevrUtils.getValid(VRHandModel) then
+            WeaponAnimController.ApplyHandPose(VRHandModel, HandedName,
+                "OriginalPose", WeaponState.Name or propName)
         end
-        if ExperimentalModule.Weapons.Current then SetMeshVisibility({ ExperimentalModule.Weapons.Current.Model }, false) end
-
-        handsAnimation.resetHandAnimations(Handed)
-        handsAnimation.setHoldingAttachment(Handed, false)
-        PD3AnimController.ApplyHandPose({
-            TargetMesh = PoseMesh,
-            AnimSlot = HandedName,
-            Pose = "OriginalPose",
-            PoseType = "Rotation",
-            ObjectName = WeaponState.Name or propName
-        })
-
 
         ExperimentalModule.Weapons.Current = nil
-        RestrictAbilities(true)
-        RestrictAbilities(true, { "GA_Fire" })
-        attachments.detachGripAttachments(Handed)
+        RestrictAbilities(false)
+
         HandState.CurrentItem = nil
         HandState.IsAttached = false
         HandState.CurrentAction = ""
 
         uevrUtils.executeUEVRCallbacks("on_accessory_detach", Handed)
-    elseif HandState.CurrentItem or HandState.IsAttached then             -- prop
+    elseif HandState.CurrentItem or HandState.IsAttached then     -- prop
         uevrUtils.executeUEVRCallbacks("on_accessory_detach", Handed)
-        if DestroyCurrentItem and HandState.CurrentItem then
+        if DestroyCurrentItem then
             HandState.CurrentItem:K2_DetachFromComponent(0)
-
             HandState.CurrentItem:K2_DestroyComponent()
-        else
-            attachments.detachGripAttachments(Handed)
         end
         if HandState.CurrentItem and CollisionEnabled then
-            local isProxy = SetMeshCollision(HandState.CurrentItem, true)
+            local isProxy =  SetMeshCollision(HandState.CurrentItem, true)
             local inheritedVelocity = GetControllerVelocity(Handed)
-
-            ScheduleActorDespawn(HandState.CurrentItem, 30, "None")
-            if isProxy then ScheduleActorDespawn(isProxy, 30, "None") end
             -- proxy gets attached to a sphere so detaching it here will freeze it in place
-            if not isProxy then
-                attachments.detachGripAttachments(Handed)
-                HandState.CurrentItem:AddImpulse(inheritedVelocity, uevrUtils.fname_from_string(""), false)
+            if not isProxy then 
+                attachments.detach(HandState.CurrentItem, nil, nil, nil, true, true) 
+               HandState.CurrentItem:AddImpulse(inheritedVelocity, uevrUtils.fname_from_string(""), false)
             else
-                HandState.CurrentItem.AttachParent:AddImpulse(inheritedVelocity, uevrUtils.fname_from_string(""), false)
-            end
+            HandState.CurrentItem.AttachParent:AddImpulse(inheritedVelocity, uevrUtils.fname_from_string(""), false)
+             end
         end
         HandState.CurrentItem = nil
         HandState.IsAttached = false
         HandState.CurrentAction = ""
-        handsAnimation.resetHandAnimations(Handed)
-        handsAnimation.setHoldingAttachment(Handed, false)
-        PD3AnimController.ApplyHandPose({
-            TargetMesh = PoseMesh,
-            AnimSlot = HandedName,
-            Pose = "OriginalPose",
-            PoseType = "Rotation",
-            ObjectName = propName or WeaponState.Name
-        }
-        )
+        WeaponAnimController.ApplyHandPose(VRHandModel, HandedName, "OriginalPose",
+            WeaponState and WeaponState.Name or CurrentPose)
     end
-
+    handsAnimation.resetHandAnimations(Handed)
+    handsAnimation.setHoldingAttachment(Handed, false)
     -- hide weapon
 end
-
--- GA_Phone_C's input ID is 27
-function Actions:ActivatePhone(pawn, type)
+function Actions:ActivatePhone(type)
     if type == "RequestOVKWeapon" then
-        pawn.AbilitySystem:PressInputID(27)
-        uevrUtils.delay(2000, function()
-            pawn.AbilitySystem:ReleaseInputID(27)
-        end)
+uevr.api:dispatch_custom_event("ToolInput", "gadget")
     elseif type == "ActivateTool" then
-        pawn.AbilitySystem:PressInputID(27)
-        pawn.AbilitySystem:ReleaseInputID(27)
+
+uevr.api:dispatch_custom_event("ToolInput", "tool")
+
     end
 end
+function Actions:ActivateThrowable(throwableConfig,ASBZThrowable)
+    local preferredAimMode = PD3UserConfig.Settings["PreferredAimMode"]
+    local dir,inheritedVelocity
+    print(preferredAimMode)
+    -- If preferred aim mode is right weapon or left weapon
+        if preferredAimMode == 1 then preferredAimMode = nil end -- UEVR aim mode, dont modify any direction 
+    if preferredAimMode == 5 or preferredAimMode == 6 or preferredAimMode == 4 or preferredAimMode == 3 then preferredAimMode = ExperimentalModule.VRState.SecondaryHandIndex end
 
+print(preferredAimMode,"aimmode st")
+if preferredAimMode then
+ dir = GetControllerVelocity(preferredAimMode)
+
+print(dir.X,dir.Y)
+--dir = uevrUtils.vector_2(math.abs(dir.X),math.abs(dir.Y))
+--if ASBZThrowable and ASBZThrowable.ProjectileMovementComponent then ASBZThrowable.ProjectileMovementComponent.InitialSpeed = dir*2 else return end
+end
+
+if not throwableConfig.IsPin then
+     uevr.api:dispatch_custom_event("ActivateAbility", "GA_ThrowItem_C")
+uevr.api:dispatch_custom_event("ThrowReleaseNative", tostring(dir.X)..","..tostring(dir.Y)..","..tostring(dir.Z)) 
+ 
+end
+
+   -- ASBZThrowable.Multicast_SetThrowDirection(dir);
+	--ASBZThrowable.Multicast_SetThrowState(ESBZThrowableState NewThrowState);
+end
 function Actions:Melee()
     uevr.api:dispatch_custom_event("ActivateAbility", "GA_Melee")
 end
@@ -801,5 +480,41 @@ function Actions:Jump()
     -- two methods here, either call GAS via C++ or just call pawn:Jump()
     pawn:Jump()
 end
+
+
+-- WIP
+--isGrabbingSlots = false
+-- Does not use handstate, this is currently for slot placements but may change/adapt
+--[[function Actions:GrabSlots(VRState, grabbedObject, otherObject, handed, State)
+        -- Attach to controller, not hand
+        isGrabbingSlots = State
+        if isGrabbingSlots then
+            controllers.attachComponentToController(handed, grabbedObject, "", 1, true, false)
+            otherObject:K2_AttachToComponent(grabbedObject, "", 2, 1, 1, true)
+            loopUntil("SlotDistance", 200, function()
+                if isGrabbingSlots then
+                    otherObject.RelativeLocation.X = PD3UserConfig.Settings["DistanceBetweenSlots"] * 10
+                else
+                    return false
+                end
+            end)
+        else
+            local handedString = handed == 0 and "Right" or "Left"
+            local oppositeHandedString = handed == 0 and "Left" or "Right"
+            otherObject:K2_DetachFromComponent(1) -- detach from grabbedObject while it's still in controller space
+            grabbedObject:K2_DetachFromComponent(1) -- now detach grabbedObject from controller
+
+            for i, v in pairs(VRState.HolsterSlots) do
+                local side = i == "secondary" and handedString .. "UpLeg" or oppositeHandedString .. "UpLeg"
+                v:K2_AttachToComponent(VRState, uevrUtils.fname_from_string(side), 2, 1, 1, true)
+                local yOffset = i == "Secondary" and 15.0 or -15.0
+                v:K2_SetRelativeLocation(
+                    uevrUtils.vector_3f(yOffset, -yOffset / 2, 0.0),
+                    false, reusable_hit_result, false
+                )
+            end
+            otherObject.RelativeLocation.X = PD3UserConfig.Settings["DistanceBetweenSlots"] * 10
+        end
+    end]]
 
 return Actions

@@ -247,9 +247,9 @@ end
 
 
 function M.getController(controllerID, useCached)
-	--if useCached == true then
-	--	return getCachedController(controllerID)
-	--else
+	if useCached == true then
+		return getCachedController(controllerID)
+	else
 		if controllerID == 2 then
 			return M.getHMDController()
 		else
@@ -266,7 +266,7 @@ function M.getController(controllerID, useCached)
 						if controller.MotionSource:to_string() == sourceNames[controllerID] then 
 							return controller 
 						end
-				--	end
+					end
 				end
 			
 			end

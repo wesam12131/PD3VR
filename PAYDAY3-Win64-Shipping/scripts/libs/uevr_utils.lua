@@ -1762,7 +1762,7 @@ function M.printStackTrace()
 end
 
 function M.print(str, logLevel)
-
+	if true then return end
 	if logLevel == nil then logLevel = LogLevel.Debug end
 	if type(logLevel) ~= "number" then logLevel = LogLevel.Debug end
 	if type(str) == "string" then

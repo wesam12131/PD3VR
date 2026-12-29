@@ -37,11 +37,8 @@ M.Gesture =
 	GRIP_COMPONENT = 16,
     UNHOLSTER_BACKOFHEAD= 17,
 	HOLSTER_BACKOFHEAD = 18,
-	UNHOLSTER = 19,
-    AxisLeanRight = 20,
-	AxisLeanLeft = 21,
-	AxisLeanForward = 22,
-	AxisLeanBackward = 23
+	UNHOLSTER = 19
+
 }
   function M.Init(experimentalModule)
 ExperimentalModule = experimentalModule
@@ -367,7 +364,7 @@ local function detectHolster(state, hand, continuous)
 		--print(rotation.Pitch,rotation.Yaw,rotation.Roll)
 		--only holster if the hand is pointing down
 		if holsterSlot and baseModel and  rotation ~= nil and rotation.Pitch < holsterTriggerAngle then
-				if IsWithinRange(holsterSlot.Mesh:K2_GetComponentLocation(),baseModel:GetSocketLocation(animation.findBoneFName(baseModel, side)),0,0.2)    then
+				if IsWithinRange(holsterSlot:K2_GetComponentLocation(),baseModel:GetSocketLocation(animation.findBoneFName(baseModel, side)),0,0.2)    then
 			    return true
 	    	end
 		end
@@ -410,9 +407,9 @@ local function detectUnHolster(state, hand, continuous)
 
     if (continuous == true or not IsGrippedUnholster[side.."HandOn"]) and uevrUtils.isButtonPressed(state, gripButton) then
    
-       if  UnholsterSlot and UnholsterSlot.Mesh and baseModel then
+       if  UnholsterSlot and baseModel then
 IsGrippedUnholster[side.."HandOn"] = true
-		if IsWithinRange(UnholsterSlot.Mesh:K2_GetComponentLocation(),baseModel:GetSocketLocation(animation.findBoneFName(baseModel, side)),0,0.2)    then
+		if IsWithinRange(UnholsterSlot:K2_GetComponentLocation(),baseModel:GetSocketLocation(animation.findBoneFName(baseModel, side)),0,0.2)    then
            -- IsGrippedUnholster[side.."HandOn"] = true
 			    return true
 		end
@@ -593,15 +590,15 @@ function M.detectGesture(id, deltaTime, hand, currentPos, currentRot, pawnPos, p
 	end
 	return false
 end
--- detect swipe for left n right?
-local function detectArmExtend()
+local BackHeadGripOn = false
+local function DetectHeadGrab(state,hand,continous)
+
 		local gripButton = XINPUT_GAMEPAD_RIGHT_SHOULDER
-		local gripName = "RightHandShoulder"
 	if hand == Handed.Left then
 		gripButton = XINPUT_GAMEPAD_LEFT_SHOULDER
-		gripName = "LeftHandShoulder"
 	end
-	if (continous == true or not BackHeadGripOn) and  IsButtonPressed(gripName) then
+
+	if (continous == true or not BackHeadGripOn) and uevrUtils.isButtonPressed(state, gripButton) then
 		 BackHeadGripOn = true
     local HeadPosition = controllers.getControllerLocation(2)
     local ControllerPosition = controllers.getControllerLocation(hand)
@@ -617,84 +614,7 @@ local function detectArmExtend()
 		return true
 	end
 	
-elseif BackHeadGripOn and  not IsButtonPressed(gripName) then
-		BackHeadGripOn = false
-	end
-	return false
-end
--- Is the controller leaned to the right,left,front,back?
--- PreferredAxis can be "Z" for forward/backward, X for up and down
--- Pass getcontrollerRightVector for left to right detection, GetcontrollerForwardVector for forward/back detection
-local function dot(a, b)
-    return a.x * b.x + a.y * b.y + a.z * b.z
-end
-local function isHandLeaningToAxis(pos,prevPos,dir,leanValue)
-local leanThreshold = dot(pos - prevPos, dir)
-
-return leanValue < 0 and leanThreshold <= leanValue
-    or leanValue > 0 and leanThreshold >= leanValue
-
-end
-local prevControllerPos = nil
-local HandStates = {[Handed.Left] = {PrevControllerPos = nil,Axes = nil},[Handed.Right] = {PrevControllerPos = nil,Axes = nil}}
--- Function has two main callers, loop to capture prevcontrollerpos and current leaning
--- second one is the actual gesture calling to ask about X lean axis
-
-local function detectArmStates(requestedHand,requestedAxis)
-
-	if not requestedAxis then -- Recording by loop
-
-	for i,hand in pairs({Handed.Left,Handed.Right}) do
-		local handState = HandStates[hand]
-		if not handState.prevControllerPos then handState.prevControllerPos = controllers.getControllerLocation(hand) end
-		prevControllerPos = handState.prevControllerPos
-		-- use getLocalForwardVector() or keep usiong getcontrollerdirection for forward?
-	    local pos = controllers.getControllerLocation(hand)
-		local forwardVec = controllers.getControllerDirection(hand)
-		local sidewayVec =  controllers.getControllerRightVector(hand)
-
-		 handState.Axes = {
-			 ["Forward"] = isHandLeaningToAxis(pos,prevControllerPos,forwardVec,1),
-		 	 ["Backward"]  = isHandLeaningToAxis(pos,prevControllerPos,forwardVec,-1),
-		 	 ["Right"] = isHandLeaningToAxis(pos,prevControllerPos,sidewayVec,1),
-		     ["Left"] = isHandLeaningToAxis(pos,prevControllerPos,sidewayVec,-1)
-		} -- is leaning forward,is leaning right
- 
-	 handState.prevControllerPos = controllers.getControllerLocation(hand) 
-
-	end
-else -- Gesture calling
-return  HandStates[requestedHand].Axes and HandStates[requestedHand].Axes[requestedAxis] or false
-end
-
-end
-uevrUtils.setInterval(10,detectArmStates)
-local BackHeadGripOn = false
-local function DetectHeadGrab(state,hand,continous)
-
-		local gripButton = XINPUT_GAMEPAD_RIGHT_SHOULDER
-		local gripName = "RightHandShoulder"
-	if hand == Handed.Left then
-		gripButton = XINPUT_GAMEPAD_LEFT_SHOULDER
-		gripName = "LeftHandShoulder"
-	end
-	if (continous == true or not BackHeadGripOn) and  IsButtonPressed(gripName) then
-		 BackHeadGripOn = true
-    local HeadPosition = controllers.getControllerLocation(2)
-    local ControllerPosition = controllers.getControllerLocation(hand)
-	local DeltaPos =  (ControllerPosition - HeadPosition) * 0.01
-
-    local HeadForward = kismet_math_library:GetForwardVector(controllers.getControllerRotation(2))
-    local dot = DeltaPos:dot(HeadForward)
-
-
-	if dot <= -0.05 and DeltaPos:length() <= 0.25 then
-		-- prbob is grabbing the back of head
-		--print("grabbing")
-		return true
-	end
-	
-elseif BackHeadGripOn and  not IsButtonPressed(gripName) then
+elseif BackHeadGripOn and uevrUtils.isButtonNotPressed(state, gripButton) then
 		BackHeadGripOn = false
 	end
 	return false
@@ -732,21 +652,11 @@ function M.detectGestureWithState(id, state, hand, continuous)
 	elseif id == M.Gesture.RELOAD then
 		return detectReload(state, hand, continuous)
 	elseif id == M.Gesture.UNHOLSTER_BACKOFHEAD then
-		--	print("gonna return:",DetectHeadGrab(state,hand,continuous))
          return DetectHeadGrab(state,hand,continuous)
 	elseif id == M.Gesture.HOLSTER_BACKOFHEAD then
          return DetectHeadUnGrab(state,hand,continuous)
      elseif id == M.Gesture.UNHOLSTER then
 		return detectUnHolster(state, hand, continuous)
-		     elseif id == M.Gesture.AxisLeanForward then
-		return detectArmStates(hand,"Forward")
-		     elseif id == M.Gesture.AxisLeanBackward then
-		return detectArmStates(hand,"Backward")
-		     elseif id == M.Gesture.AxisLeanRight then
-		return detectArmStates(hand,"Right")
-		    elseif id == M.Gesture.AxisLeanLeft then
-		return detectArmStates(hand,"Left")
-		-- return RightArmRescinded,RightArmExtended,LeftArmExtended,LeftArmResciended
 	elseif id == M.Gesture.EAT then
 		local gripMouth, gripEyes, gripHead, gripEar, triggerMouth, triggerEyes, triggerHead, triggerEar = detectFace(state, hand, continuous)
 		return gripMouth
@@ -871,10 +781,10 @@ local function registerGestureDetection(id, rightHand, leftHand)
 	if rightHand == nil and leftHand == nil then
 		M.autoDetectGesture(id, true, Handed.Right)
 	else
-		if rightHand then
+		if rightHand == true then
 			M.autoDetectGesture(id, true, Handed.Right)
 		end
-		if leftHand then
+		if leftHand == true then
 			M.autoDetectGesture(id, true, Handed.Left)
 		end
 	end

@@ -287,7 +287,7 @@ local function buildBoneHierarchy(poseableComponent)
     for index = 0, count - 1 do
         local fname = allFNames[index]
         local rawStr = fname:to_string()
-        local stripped = rawStr
+        local stripped = stripSuffix(rawStr)
         if fnameByStripped[stripped] == nil then
             fnameByStripped[stripped] = fname
         end
@@ -295,15 +295,32 @@ local function buildBoneHierarchy(poseableComponent)
         local chain = {}
         local current = fname
         local depth = 0
-       while depth < 64 do
+        while depth < 64 do
             local parentFName = poseableComponent:GetParentBone(current)
             local parentStr = parentFName:to_string()
             if parentStr == "None" or parentStr:match("^None") then break end
-            table.insert(chain, parentFName)
+            local parentStripped = stripSuffix(parentStr)
+            local consistentParent = nil
+            for i = 0, count - 1 do
+                if stripSuffix(allFNames[i]:to_string()) == parentStripped then
+                    consistentParent = allFNames[i]
+                    break
+                end
+            end
+            table.insert(chain, consistentParent or parentFName)
             current = parentFName
             depth = depth + 1
         end
         hierarchy[rawStr] = chain
+
+        -- DEBUG: dump the chain specifically for the bone we're investigating
+        if stripped == "RightHandIndex4" then
+            local chainStr = ""
+            for _, f in ipairs(chain) do
+                chainStr = chainStr .. f:to_string() .. " > "
+            end
+            print("DEBUG CHAIN for RightHandIndex4: " .. chainStr)
+        end
     end
 
     return hierarchy, fnameByStripped
@@ -314,15 +331,14 @@ function M.getBoneHierarchy(poseableComponent)
     local cached = M.boneHierarchyCache[poseableComponent]
   
 	if cached ~= nil then
-
-        return uevrUtils.deepCopyTable(cached), M.boneFNameCache[poseableComponent]
+      --  print("DEBUG cache HIT for component=" .. poseableComponent:get_fname():to_string())
+        return cached, M.boneFNameCache[poseableComponent]
     end
-
+ -- print("DEBUG cache MISS (building fresh) for component=" ..  poseableComponent:get_fname():to_string())
     local hierarchy, fnameByStripped = buildBoneHierarchy(poseableComponent)
     M.boneHierarchyCache[poseableComponent] = hierarchy
     M.boneFNameCache[poseableComponent] = fnameByStripped
-
-    return uevrUtils.deepCopyTable(hierarchy), fnameByStripped
+    return hierarchy, fnameByStripped
 end
 function M.clearBoneHierarchy(poseableComponent)
     M.boneHierarchyCache[poseableComponent] = nil
@@ -342,67 +358,18 @@ function M.getCachedBoneNames(poseableComponent)
     table.sort(names) -- optional, for consistent dropdown ordering
     return names
 end
--- Filters hierarchy down to passed table of bones and preserves the order of them in an array A1-->A2-->B1--->B2
--- Cache name is optional, it caches the hierarchy
-local FilteredBoneHierarchyCache = {}
-
-function M.GetFilteredBoneHierarchy(Mesh,filteredBones,cacheName)
-    -- If BonesToModify contains a hierarchy of bones then we need to sort them  otherwise weird wobbling will happen
-    -- 1: discard 
-	if cacheName  and FilteredBoneHierarchyCache[cacheName] then  return FilteredBoneHierarchyCache[cacheName]  end
-
-    local Hierarchy = M.getBoneHierarchy(Mesh)
-    local sortedBones = {}
-    local depths = {}
-
-    for HierarchyBone,chain in pairs(Hierarchy) do
-        local isIncluded = false
-
-        for _,includedBone in pairs(filteredBones) do
-            if  HierarchyBone:find(includedBone) then
-                isIncluded = true
-                break
-            end
-        end
-        
-        if not isIncluded then Hierarchy[HierarchyBone] = nil end
-    end
-    for bone in pairs(Hierarchy) do
-    table.insert(sortedBones, bone)
-    depths[bone] = 0
-end
-        -- now we have a hierarchy of only bones included
-     for HierarchyBone, chain in pairs(Hierarchy) do 
-    for _, chainBone in pairs(chain) do
-        local chainBoneStr = chainBone:to_string()
-        if depths[chainBoneStr] then depths[chainBoneStr] = depths[chainBoneStr] + 1 end
-    end
-end
-    table.sort(sortedBones, function(a, b)
-        return depths[a] > depths[b]
-    end)
-    
-	if cacheName then FilteredBoneHierarchyCache[cacheName] = sortedBones end
-	
-	depths,Hierarchy = nil , nil
-	return sortedBones
-end
 -- finds the actual FName for a bone given a string or FName, using the cached hierarchy
 function M.findBoneFName(poseableComponent,boneNameOrFName)
-     local fnameByStripped = M.boneFNameCache[poseableComponent]
-	 if fnameByStripped == nil then
-		 local hierarchy
-        hierarchy, fnameByStripped = buildBoneHierarchy(poseableComponent)
-        M.boneHierarchyCache[poseableComponent] = hierarchy
-        M.boneFNameCache[poseableComponent] = fnameByStripped
-	 end
-    local inputStr = type(boneNameOrFName) == "string" and boneNameOrFName or boneNameOrFName:to_string()
-    return fnameByStripped[inputStr]
+    local hierarchy, fnameByStripped = M.getBoneHierarchy(poseableComponent)
+    local isFName = type(boneNameOrFName) ~= "string"
+    local inputStr = isFName and boneNameOrFName:to_string() or boneNameOrFName
+    local stripped = stripSuffix(inputStr)
+    return fnameByStripped[stripped] 
 end
 function M.findBoneFNameByIndex(poseableComponent,Index)
     local hierarchy, fnameByStripped = M.getBoneHierarchy(poseableComponent)
     local inputStr = isFName and boneNameOrFName:to_string() or boneNameOrFName
-    local stripped = inputStr
+    local stripped = stripSuffix(inputStr)
     return fnameByStripped[stripped]
 end
  function M.FindBoneParentFromCache(poseableComponent,targetBoneName)
@@ -639,9 +606,9 @@ end
 function M.doAnimateForFingerWithIndices(anim, component, boneList)
 	local boneSpace = 0
 	local filteredAnim = {}
-	local bone1Name = component:GetBoneName(boneList[1] - 1, boneSpace):to_string()
-	local bone2Name = component:GetBoneName(boneList[2] - 1, boneSpace):to_string()
-	local bone3Name = component:GetBoneName(boneList[3] - 1, boneSpace):to_string()
+	local bone1Name = stripSuffix(component:GetBoneName(boneList[1] - 1, boneSpace):to_string())
+	local bone2Name = stripSuffix(component:GetBoneName(boneList[2] - 1, boneSpace):to_string())
+	local bone3Name = stripSuffix(component:GetBoneName(boneList[3] - 1, boneSpace):to_string())
 	for name, item in pairs(anim) do
 		if name == bone1Name or name == bone2Name or name == bone3Name then
 			filteredAnim[name] = item
@@ -695,7 +662,7 @@ local function lerpAnimation(animID, animName, alpha)
 				end
 				if startPose ~= nil and endPose ~= nil then
 					for boneName, angles in pairs(startPose) do 
-                       boneName = boneName
+                       boneName = stripSuffix(boneName)
 
 						if  endPose[stripSuffix(boneName)]  then
 							local startRotator = uevrUtils.rotator(angles[1], angles[2], angles[3])
@@ -978,7 +945,7 @@ end
 
 local function getBoneName(component, boneList, fingerIndex, jointIndex)
 	local boneSpace = 0
-	local boneFName = component:GetBoneName(boneList[fingerIndex] + jointIndex - 1, boneSpace)
+	local boneFName = stripSuffix(component:GetBoneName(boneList[fingerIndex] + jointIndex - 1, boneSpace))
 	return boneFName
 end
 

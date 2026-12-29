@@ -1,9 +1,0 @@
-r_Fog=1
-r_VolumetricFog=1
-r_FilmGrain=1
-r_Materials=0
-Nanite=2
-r_Lumen_Reflections_Temporal=0
-r_Lumen_Reflections_Allow=0
-r_Lumen_DiffuseIndirect_Allow=1
-r_Lumen_screenProbeGather_Temporal_MaxFramesAccumulated=10

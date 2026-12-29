@@ -13,7 +13,7 @@ local configDefaults = {
     snapAngle = 45,
     smoothTurnSpeed = 50,
     pawnRotationMode = 4,
-    movementMethod = 1,
+    --movementMethod = 2,
 }
 
 local function getConfigWidgets()

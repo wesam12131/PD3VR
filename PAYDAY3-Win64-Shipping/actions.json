@@ -28,10 +28,6 @@
       "type": "boolean"
     },
     {
-      "name": "/actions/default/in/TriggerValue",
-      "type": "vector1"
-    },
-    {
       "name": "/actions/default/in/Grip",
       "type": "boolean"
     },

@@ -10,16 +10,6 @@ local activeComponents = {}
 local autoHandleInput = true
 local disableAnimations = false --used during hand configuration to prevent loaded animation from interfering
 
--- Implement bridge between PD3AnimController and hands_animation
-local lockedHands = {}
-
-function M.setHandLocked(hand, val)
-    lockedHands[hand] = val
-end
-
-function M.isHandLocked(hand)
-    return lockedHands[hand] == true
-end
 
 local currentLogLevel = LogLevel.Error
 function M.setLogLevel(val)
@@ -56,27 +46,22 @@ function M.destroyAnimationHandler(component)
     end
 end
 
-local attachmentStateInitialized = false -- prevents it from running early and causing a ruckus, wesam
 function M.reset()
-	
 	autoHandleInput = true
     disableAnimations = false
 	inputHandlerAnimID = {}
     holdingAttachment = {}
     activeComponents = {}
-	--Holding = {}
 	attachmentStateInitialized = false
-	
 end
 
 function M.exists()
     return next(inputHandlerAnimID) ~= nil
 end
-
+local attachmentStateInitialized = false -- prevents it from running early and causing a ruckus, wesam
 
 local createInputHandler = doOnce(function()
 	attachments.registerOnGripAnimationCallback(function(gripAnimation, gripHand)
-		
 		 if autoHandleInput and M.exists() and attachmentStateInitialized then
 		M.print("Grip animation changed to " .. (gripAnimation and tostring(gripAnimation) or "None") .. " for " .. (gripHand == Handed.Left and "Left" or "Right") .. " hand", LogLevel.Debug)
 		--print("Grip animation changed to ", gripAnimation, gripHand)
@@ -88,16 +73,8 @@ local createInputHandler = doOnce(function()
 	-- print("callback: exists=" .. tostring(M.exists()) .. " initialized=" .. tostring(attachmentStateInitialized) .. " autoHandle=" .. tostring(autoHandleInput))
 		 if autoHandleInput and M.exists() and attachmentStateInitialized then
 			
-			local rightAttachment = holdingAttachment[Handed.Right]
-local leftAttachment = holdingAttachment[Handed.Left]
-
-if rightAttachment == nil then
-    rightAttachment = attachments.getCurrentGripAnimation(Handed.Right)
-end
-
-if leftAttachment == nil then
-    leftAttachment = attachments.getCurrentGripAnimation(Handed.Left)
-end	
+			local rightAttachment = holdingAttachment[Handed.Right] or attachments.getCurrentGripAnimation(Handed.Right)
+			local leftAttachment = holdingAttachment[Handed.Left] or attachments.getCurrentGripAnimation(Handed.Left)
 			--M.handleInput(state, attachment, Handed.Right, nil, true)
 			M.handleInputForHands(state, rightAttachment, leftAttachment, nil, true)
 		end
@@ -106,7 +83,6 @@ end, Once.EVER)
 createInputHandler()
 
 local function getAttachmentStateAndExtension(attachment)
-	
 	local isHoldingAttachment = false
 	local attachmentExtension = ""
 	if type(attachment) == "boolean" then
@@ -128,23 +104,17 @@ function M.disableAnimations(value)
 	disableAnimations = value
 end
 
- local Holding = {}
 function M.setHoldingAttachment(hand, val)
-	
-	   if lockedHands[hand] then return end
-    holdingAttachment[hand] = val
-    local isHoldingAttachment =
-        getAttachmentStateAndExtension(val)
-    Holding[hand] = isHoldingAttachment
-    M.updateAnimationState(hand)
-    attachmentStateInitialized = true
+	holdingAttachment[hand] = val
+	M.updateAnimationState(hand)
+	attachmentStateInitialized = true
 end
 function M.getHoldingAttachment(hand)
 return holdingAttachment[hand] 
 end
 
+ local Holding = {}
 function M.updateAnimationState(hand)
-	
 	if M.exists() then
 		local attachment = holdingAttachment[hand]
 		if attachment == nil then
@@ -187,8 +157,6 @@ function M.handleInputForHands(state, rightAttachment, leftAttachment, overrideT
 	--("inputHandlerAnimID count:", next(inputHandlerAnimID))
 	for id, target in pairs(inputHandlerAnimID) do
 		for hand = Handed.Left, Handed.Right do -- bug!!
-		if not  lockedHands[hand] then
--- ...existing body...
 			local handStr = hand == Handed.Right and "right" or "left"
 			--do not use ternary operators like this. If right attachment is nil then it will always pick leftAttachment for Handed.Right == true
 			--local attachment = hand == Handed.Right and rightAttachment or leftAttachment
@@ -218,13 +186,11 @@ elseif not  Holding[hand] then
 				local isButtonPressed = uevrUtils.isButtonPressed(state, hand == Handed.Right and XINPUT_GAMEPAD_RIGHT_SHOULDER or XINPUT_GAMEPAD_LEFT_SHOULDER)
 				animation.updateAnimation(handStr.."_"..target, handStr.."_grip_weapon" .. attachmentExtension, isButtonPressed, {duration=animDuration})]]
 				end
-			end
+
 		end
 	end
 end
 function M.resetHandAnimations(hand)
-
-	if lockedHands[hand] then return end
     local handStr = hand == Handed.Right and "right" or "left"
     local animDuration = 0.1
     for id, target in pairs(inputHandlerAnimID) do
@@ -238,7 +204,6 @@ function M.resetHandAnimations(hand)
 end
 --deprecated
 function M.handleInput(state, attachment, hand, overrideTrigger, allowAutoHandle)
-
 	--print("called with,",state, attachment, hand, overrideTrigger, allowAutoHandle)
 	if allowAutoHandle ~= true then
 		autoHandleInput = false --if something else is calling this then dont auto handle input

@@ -7,28 +7,21 @@ local SettingsModule = {
 
 }
 
-local ExperimentalModule
-local SBZGameUserSettings = nil
-function SettingsModule.getSBZUserSettings()
-   SBZGameUserSettings =  SBZGameUserSettings and uevrUtils.validate_object(SBZGameUserSettings) 
-   or uevrUtils.find_first_of("Class /Script/Starbreeze.SBZGameUserSettings",false)
-  return  SBZGameUserSettings
-end
 
+local function getSBZUserSettings()
+  return uevrUtils.find_first_of("SBZGameUserSettings /Engine/Transient.SBZGameUserSettings")
+end
 local vr                                         = uevr.params.vr
 
 local fileName                                   = "Payday3Config.json"
--- TODO:
---make those tables readonly
--- Transform to use configui.lua
-
+-- TODO: make those tables readonly
 SettingsModule.PreferredAimModeTypes             = {
   [input.AimMethod.UEVR] = "Game",
   [input.AimMethod.HEAD] = "Head/HMD",
   [input.AimMethod.RIGHT_CONTROLLER] = "Right Controller",
   [input.AimMethod.LEFT_CONTROLLER] = "Left Controller",
-  [input.AimMethod.RIGHT_WEAPON] = "Weapon",
-  --[input.AimMethod.LEFT_WEAPON] = "LeftWeapon",
+  [input.AimMethod.RIGHT_WEAPON] = "RightWeapon",
+  [input.AimMethod.LEFT_WEAPON] = "LeftWeapon",
 }
 SettingsModule.PreferredHandTypes                = {
   [1] = "RightHand",
@@ -40,21 +33,25 @@ SettingsModule.PreferredMovementOrientationTypes = {
   [3] = "Right Controller",
   [4] = "Left Controller",
 }
-
 SettingsModule.HandCouplingTypes                 = {
   ["Native"]       = "Native",
   ["Experimental"] = "Experimental"
 }
 SettingsModule.Settings                          = {
   ["PreferredHand"] = 1,                -- 1 is right, 0 is left
-  ["PreferredAimMode"] = 2,             -- Head
+  ["PreferredAimMode"] = 0,             -- Head
   ["PreferredMovementOrientation"] = 2, -- Head
   ["AutoReload"] = false,
   ["AutoChamber"] = false,
   ["BodyVisibility"] = true,
-  ["HandCoupling"] = "Experimental",
-  ["Recoil"] = true,
-  
+  ["HandCoupling"] = "Native",
+  ["isCalibrating"] = false,
+  ["DistanceBetweenSlots"] = 5,
+  -- Primary is static at the back of the head
+  ["Slots"] = {
+    ["Secondary"] = { x = 0, y = 0, z = 0 },
+    ["Pouch"] = { x = 0, y = 0, z = 0 },
+  }
 }
 
 local calibrationText  = "Calibrate Slots"
@@ -63,43 +60,30 @@ local SettingsChanges  = {}
 local currentAimMode
 SettingsModule.IsInitiated   = false
 
-SettingsModule.Init  = function(experimental)
+SettingsModule.Init  = function()
   SettingsModule.IsInitiated = true
-  ExperimentalModule = require("PD3GameplayModes/Experimental")
-  Actions =            require("libs/Actions")
-setInterval(500,SeekChanges)
+  
 
   uevr.lua.add_script_panel("Payday 3 VR", function()
-
     SettingsChanges["PreferredHand"] = table.pack(imgui.combo("Preferred Hand", SettingsModule.Settings["PreferredHand"],
       SettingsModule.PreferredHandTypes))
-
     SettingsChanges["PreferredAimMode"] = table.pack(imgui.combo("Preferred Aim Mode",
       SettingsModule.Settings["PreferredAimMode"], SettingsModule.PreferredAimModeTypes))
-
-    SettingsChanges["PreferredMovementOrientation"] = table.pack(imgui.combo("Preferred Movement/Body Orientation",
-    SettingsModule.Settings["PreferredMovementOrientation"], SettingsModule.PreferredMovementOrientationTypes))
-      
-    
-    --SettingsChanges["PreferredBodyOrientation"] = table.pack(imgui.combo("Preferred Body Orientation",
-  --  SettingsModule.Settings["PreferredBodyOrientation"], SettingsModule.PreferredMovementOrientationTypes))
-      
+    SettingsChanges["PreferredMovementOrientation"] = table.pack(imgui.combo("Preferred Movement Orientation",
+      SettingsModule.Settings["PreferredMovementOrientation"], SettingsModule.PreferredMovementOrientationTypes))
     imgui.text_colored(
-      "\n Native: Uses the actual player's hands. \n It locks both of your hands together but its comfy for those \n who don't feel like doing many actions such as: reloading,gripping,bolting,etc.\n \n Experimental: a fully independent semi IK rig that has free hands \n instead of both hands being locked to grip one weapon \n \n Experimental settings below:",
+      "\n \n Native: Uses the actual player's hands. \n It locks both of your hands together but its comfy for those \n who don't feel like doing many actions such as: reloading,gripping,bolting,etc.\n \n Experimental: a fully independent semi IK rig that has free hands \n instead of both hands being locked to grip one weapon \n \n Experimental settings below:",
       0xFF0000FF)
-
     SettingsChanges["HandCoupling"] = table.pack(imgui.combo("Hand Coupling", SettingsModule.Settings["HandCoupling"],
       SettingsModule.HandCouplingTypes))
-                imgui.text_colored(
-      "(If experiencing low FPS and using OpenXR, try turning off motion smoothing (ASW), this may help a ton.) ",
-      0xFF0000FF)
-   
+
     SettingsChanges["AutoReload"] = table.pack(imgui.checkbox("Auto Reload", SettingsModule.Settings["AutoReload"]))
     SettingsChanges["AutoChamber"] = table.pack(imgui.checkbox("Auto Chamber", SettingsModule.Settings["AutoChamber"]))
     SettingsChanges["BodyVisibility"] = table.pack(imgui.checkbox("Body Visiblity",
       SettingsModule.Settings["BodyVisibility"]))
-      SettingsChanges["Recoil"] = table.pack(imgui.checkbox("Recoil",SettingsModule.Settings["Recoil"]))
-
+    -- SettingsChanges["IsCalibrating"] = table.pack(imgui.button(calibrationText.."###13", { 150, 30 }),{})
+    --SettingsChanges["DistanceBetweenSlots"] = table.pack(imgui.slider_float("Distance between slots"
+    --,SettingsModule.Settings["DistanceBetweenSlots"],4.8,10))
     local hasChanged
     for settingName, SettingValues in pairs(SettingsChanges) do
       hasChanged = SettingValues[1]
@@ -108,21 +92,36 @@ setInterval(500,SeekChanges)
 
         SettingsModule.Settings[settingName] = newValue
 
+
+        if settingName == "DistanceBetweenSlots" then
+          for _, slotObject in pairs(ExperimentalModule.VRState.HolsterSlots) do
+            --local yOffset = i == "Secondary" and 15.0 or -15.0
+
+            -- slotObject:K2_SetRelativeLocation(
+            --     uevrUtils.vector_3f(yOffset, -yOffset / 2, -yOffset) + uevrUtils.vector_3f(-v[2],0,0),
+            --   false, reusable_hit_result, false)
+          end
+        end
+        if settingName == "IsCalibrating" then
+          isCalibrating = not isCalibrating
+          calibrationText = isCalibrating and "Stop Calibrating" or "Calibrate Slots"
+          PD3UserConfig.Settings["IsCalibrating"] = isCalibrating
+          if isCalibrating then handsAnimation.setAutoHandleInput(true) end
+        end
+
         if settingName == "AutoChamber" and newValue then
-          if ExperimentalModule.Weapons.Current and ExperimentalModule.Weapons.Current.Model then
+          if ExperimentalModule.VRState.Current and ExperimentalModule.VRState.Current.Model then
             -- Reset last mag's capacity so it doesnt affect actual reloads later
-            ExperimentalModule.Weapons.Current.MagazineState.LastMagazineGrabbedCapacity = 0
+            ExperimentalModule.VRState.Current.MagazineState.LastMagazineGrabbedCapacity = 0
           end
         end
 
         if settingName == "AutoReload" then
           --update restrictabilities to include or disinclude GA_Reload
           RestrictAbilities(AreAbilitiesRestricted()) 
+          return
         end
-        
-             if settingName == "Recoil" then
-          Actions:EnableRecoil(newValue)
-        end
+
 
         SaveConfig() -- could defer this until the game is closed
       end
@@ -130,41 +129,37 @@ setInterval(500,SeekChanges)
   end)
 end
 
-function SettingsModule.OverrideSetting(settingName,value)
- SettingsModule.Settings[settingName] = value
+setInterval(500, function()
   SeekChanges()
-end
+end)
 
+-- overrides changes made to the aim mode when the user is swapping weapons or put his VR headset back on
+-- UEVR forces it to switch back to game when the headset is off
 
 
 local isreticleDisabled
 local SBZGameUserSettings
 function SeekChanges()
+  -- Aiming
   local lastAimMode = input.GetAimMethod()
-  if not uevrUtils.getValid(SBZGameUserSettings) then SBZGameUserSettings = SettingsModule.getSBZUserSettings()   end
-  
+  if not uevrUtils.getValid(SBZGameUserSettings) then SBZGameUserSettings = getSBZUserSettings() end
   local currentAimMode = SettingsModule.Settings["PreferredAimMode"]
 
   if currentAimMode ~= lastAimMode then
     if vr.is_hmd_active() then     -- Important, without this the user will crash
-    if currentAimMode == 5 or currentAimMode == 6 then SettingsModule.Settings["PreferredAimMode"] = SettingsModule.Settings["PreferredHand"] == 1 and 5 or 6 end
-                    --  Revert to HMD Aim when the player isn't holding a gun so interactions work
-
-if (currentAimMode == 5 or currentAimMode == 6) and not ExperimentalModule.Weapons.Current then
-    currentAimMode = SettingsModule.Settings["PreferredHand"] == 1 and 3 or 4
-end
       input.setAimMethod(currentAimMode)
-      lastAimMode = currentAimMode  
+      lastAimMode = currentAimMode
     end
   end
 
   -- reticle disabling
-  -- swap to visible on HMD, UEVR aiming modes , and on native hand coupling mode
-  local lastReticleState = currentAimMode == 1 or currentAimMode == 2 or SettingsModule.Settings["HandCoupling"] == "Native"
+  local lastReticleState = currentAimMode == 1 or currentAimMode == 2
+
   if isreticleDisabled ~= lastReticleState and SBZGameUserSettings then
     SBZGameUserSettings.bUseReticle = lastReticleState
     isreticleDisabled = lastReticleState
   end
+
 
 
   -- Movement Orientation
@@ -172,11 +167,11 @@ end
 
   -- uevr.params.vr.get_movement_orientation() works too
   local lastorientationMode = input.getMovementOrientationMethod()
-
+  local isControllerOrientation = SettingsModule.PreferredMovementOrientationTypes[currentorientationMode]:find(
+  "Controller")
   if currentorientationMode ~= lastorientationMode then
     if vr.is_hmd_active() then -- Important, without this the user will crash
       input.setMovementOrientationMethod(currentorientationMode)
-        input.setPawnRotationMode(currentorientationMode)
 
       lastorientationMode = input.getMovementOrientationMethod()
     end
@@ -190,7 +185,7 @@ end
   if not vr.is_hmd_active() then -- Important, without this the user will crash
     -- Restore when the user exits VR to avoid crashing incase
     if input.getMovementOrientationMethod() ~= 0 then
-     -- input.setMovementOrientationMethod(0)
+      input.setMovementOrientationMethod(0)
     end
     if input.GetAimMethod() ~= 1 then
       --  vr.set_mod_value("VR_MovementOrientation", 0)
@@ -206,6 +201,7 @@ end
 function LoadConfig()
   if json.load_file(fileName) then
     SettingsModule.Settings = json.load_file(fileName)
+    print("set to!")
   else
     SaveConfig()
     -- else just keep default settings

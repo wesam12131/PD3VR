@@ -241,8 +241,8 @@ function M.update(bodyYaw, headsetYaw, deltaTime)
         return bodyYaw
     end
 end
--- edited f
-function M.updateAdvanced(bodyYaw, headsetYaw, headPos, leftHandPos, rightHandPos, deltaTime, worldYawOffset)
+
+function M.updateAdvanced(bodyYaw, headsetYaw, headPos, leftHandPos, rightHandPos, deltaTime)
 	if headsetYaw == nil or headPos == nil or leftHandPos == nil or rightHandPos == nil then
 		return bodyYaw
 	end
@@ -260,8 +260,7 @@ function M.updateAdvanced(bodyYaw, headsetYaw, headPos, leftHandPos, rightHandPo
     local dynamicSpeed = math.min(MAX_LERP_SPEED, BASE_LERP_SPEED + headAngularVelocity * SPEED_SCALE)
 
     -- Confidence checks
-   local confidence = positionAlignmentConfidence(headPos, leftHandPos, rightHandPos,
-        uevrUtils.getForwardVector(uevrUtils.rotator(0, headsetYaw + (worldYawOffset or 0), 0)))
+    local confidence = positionAlignmentConfidence(headPos, leftHandPos, rightHandPos, uevrUtils.getForwardVector(uevrUtils.rotator(0,headsetYaw,0)))
 	local rotationSynced = isRotationSynchronized( headsetYaw, prevHeadsetYaw, headPos, leftHandPos, prevLeftHandPos, rightHandPos, prevRightHandPos, deltaTime )
 --print(rotationSynced)
     -- Update previous positions
@@ -273,13 +272,10 @@ function M.updateAdvanced(bodyYaw, headsetYaw, headPos, leftHandPos, rightHandPo
     local diff = angularDifference(bodyYaw, headsetYaw)
     local absDiff = math.abs(diff)
 --print(confidence,alignConfidenceThreshold,rotationSynced)
-    local shouldRotate = confidence >= alignConfidenceThreshold
+    local shouldRotate = (confidence >= alignConfidenceThreshold or rotationSynced)
 
-     if lerping then
-        if not shouldRotate then
-            lerping = false
-            return bodyYaw
-        elseif absDiff <= ALIGN_THRESHOLD then
+    if lerping then
+        if absDiff <= ALIGN_THRESHOLD then
             lerping = false
             return headsetYaw
         else
