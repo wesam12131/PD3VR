@@ -292,7 +292,7 @@ local parameters = {
     eyeOffset = 0,
 	headBoneName = "",
 	rootBoneName = "",
-	aimCamera = "",
+	aimCamera = "Pawn.FPCameraAttachment",
 	useControllerRotationPitch = 1,
 	useControllerRotationYaw = 1,
 	useControllerRotationRoll = 1,
@@ -369,8 +369,10 @@ function M.print(text, logLevel)
 end
 
 local paramManager = paramModule.new(parametersFileName, parameters, true)
-
+local a = 0
 local function getParameter(key)
+
+
     return paramManager:getFromActiveProfile(key)
 end
 
@@ -471,42 +473,65 @@ local function clampStickValue(v)
     end
 end
 
+local lastValidControlYaw = nil
+local lastValidMovementYaw = nil
+local MIN_HORIZONTAL_MAG = 0.15  -- tune: below this, forward vector is too close to vertical to trust
+
+local function getStableYaw(rotation, cacheKey)
+    local forward = kismet_math_library:GetForwardVector(rotation)
+    local horizontalMag = math.sqrt(forward.X^2 + forward.Y^2)
+
+    if horizontalMag < MIN_HORIZONTAL_MAG then
+        -- too close to straight up/down to trust the angle; hold the last good value
+        if cacheKey == "control" then
+            return lastValidControlYaw or 0
+        else
+            return lastValidMovementYaw or 0
+        end
+    end
+
+    local yaw = math.deg(math.atan(forward.Y, forward.X))
+    if cacheKey == "control" then
+        lastValidControlYaw = yaw
+    else
+        lastValidMovementYaw = yaw
+    end
+    return yaw
+end
 local function applyCustomMovementOrientation(state)
     local movementMethod = getParameter("movementMethod")
+    local aimOwnsControlRotation = getAimMethod() ~= M.AimMethod.UEVR
 
-    -- 1 = let native UEVR handle movement
-    if movementMethod == nil or movementMethod == 1 then
+    -- UEVR movement + game aim: nothing touched ControlRotation, leave the stick alone
+    if (movementMethod == nil or movementMethod == 1) and not aimOwnsControlRotation then
         return
     end
 
     local pawn = status.pawn
-
-    if pawn == nil
-    or pawn.Controller == nil
-    or pawn.Controller.GetControlRotation == nil then
+    if pawn == nil or pawn.Controller == nil or pawn.Controller.GetControlRotation == nil then
         return
     end
 
-    local movementRotation = nil
-
-    if movementMethod == 2 then
-        -- HMD
-        movementRotation = controllers.getControllerRotation(2)
-
-    elseif movementMethod == 3 then
-        -- Right Controller
-        movementRotation = controllers.getControllerRotation(Handed.Right)
-
-    elseif movementMethod == 4 then
-        -- Left Controller
-        movementRotation = controllers.getControllerRotation(Handed.Left)
-    end
-
-    if movementRotation == nil then
-        return
+    local movementYaw = nil
+    if movementMethod == nil or movementMethod == 1 then
+        -- UEVR movement while aim owns ControlRotation: move along body facing, as if aim never wrote it
+        if decoupledYaw == nil then return end
+        movementYaw = M.getRotationOffset()  -- decoupledYaw + bodyRotationOffset
+    else
+        local movementRotation = nil
+        if movementMethod == 2 then
+            movementRotation = controllers.getControllerRotation(2)
+        elseif movementMethod == 3 then
+            movementRotation = controllers.getControllerRotation(Handed.Right)
+        elseif movementMethod == 4 then
+            movementRotation = controllers.getControllerRotation(Handed.Left)
+        end
+        if movementRotation == nil then return end
+        movementYaw = getStableYaw(movementRotation, "movement")
     end
 
     local controlRotation = pawn.Controller:GetControlRotation()
+
 
     if controlRotation == nil then
         return
@@ -530,11 +555,12 @@ local function applyCustomMovementOrientation(state)
 
     -- THIS is the important part:
     -- movement is relative to whatever aim put into ControlRotation.
-    local deltaYaw = uevrUtils.clampAngle180(
-        movementRotation.Yaw - controlRotation.Yaw
-    )
+    -- local movementYaw = getStableYaw(movementRotation, "movement")
+    local controlYaw = getStableYaw(controlRotation, "control")
+    local deltaYaw = uevrUtils.clampAngle180(movementYaw - controlYaw)
 
     -- Unreal coordinates:
+	-- why do i have a feeling its this bullshit
     -- X = forward = stick Y
     -- Y = right   = stick X
     local rotated = kismet_math_library:RotateAngleAxis(
@@ -545,6 +571,17 @@ local function applyCustomMovementOrientation(state)
 
     state.Gamepad.sThumbLY = clampStickValue(rotated.X)
     state.Gamepad.sThumbLX = clampStickValue(rotated.Y)
+local dbgClock = (dbgClock or 0)
+if os.clock() - (M._dbgT or 0) > 0.25 then
+    M._dbgT = os.clock()
+    local rootYaw = (rootComponent ~= nil) and rootComponent:K2_GetComponentRotation().Yaw or -999
+    local actorYaw = pawn:K2_GetActorRotation().Yaw
+    local v = pawn:GetVelocity()
+    local velYaw = (math.abs(v.X) + math.abs(v.Y) > 10) and math.deg(math.atan(v.Y, v.X)) or -999
+    print(string.format("[MOVE] hmd=%.0f ctrl=%.0f (P=%.0f R=%.0f) root=%.0f actor=%.0f vel=%.0f delta=%.0f",
+        movementYaw, controlYaw, controlRotation.Pitch, controlRotation.Roll,
+        rootYaw, actorYaw, velYaw, deltaYaw))
+end
 end
 
 local cameraComponent = {
@@ -589,7 +626,7 @@ local cameraComponent = {
 		-- end
 	end,
 	updateAim = function(self)
-		local aimCamera = getParameter("aimCamera")
+		local aimCamera = type(aimCameraOverride) == "string" and aimCameraOverride or getParameter("aimCamera")
         local aimMethod = getAimMethod() -- getParameter("aimMethod")
 		local validController = aimMethod == M.AimMethod.LEFT_CONTROLLER or aimMethod == M.AimMethod.RIGHT_CONTROLLER or aimMethod == M.AimMethod.HEAD
 		local validWeapon = aimMethod == M.AimMethod.LEFT_WEAPON or aimMethod == M.AimMethod.RIGHT_WEAPON
@@ -799,8 +836,8 @@ local cameraComponent = {
 }
 ]]--
 local function applyMovementMethod(value)
-    value = value or 1
-    uevrUtils.setUEVRParam_int("VR_MovementOrientation", value - 1)
+
+    uevrUtils.setUEVRParam_int("VR_MovementOrientation",0)
 end
 
 local pawnSettings = nil
@@ -902,13 +939,43 @@ local playerControllerRotationFollowsBody = true
 function M.setPlayerControllerRotationFollowsBody(followsBody)
 	playerControllerRotationFollowsBody = followsBody
 end
+local lastWrittenPitch, lastWrittenYaw = nil, nil
+local recoilPitch, recoilYaw = 0, 0
+function M.getRecoil() return recoilPitch, recoilYaw end
+function M.resetRecoil()
+	recoilPitch, recoilYaw = 0, 0
+end
+local lastAimYaw = 0
+local function toAimRotation(rot)
+    -- Rebuild the rotator from the forward vector: same aim direction, roll = 0,
+    -- pitch within [-90, 90]. Stops PD3 from mirroring movement when the wrist is twisted.
+    local fwd = kismet_math_library:GetForwardVector(rot)
+    local horiz = math.sqrt(fwd.X * fwd.X + fwd.Y * fwd.Y)
+    local yaw = (horiz > 0.05) and math.deg(math.atan(fwd.Y, fwd.X)) or lastAimYaw  -- straight down: keep last yaw
+    lastAimYaw = yaw
+    local pitch = math.deg(math.atan(fwd.Z, math.max(horiz, 1e-4)))
+    return uevrUtils.rotator(pitch, yaw, 0)
+end
 local function setPlayerControllerRotation(followsBody)
 	if followsBody == nil then followsBody = false end
-	local pawn = status.pawn
-
+local pawn = status.pawn
+if pawn ~= nil and pawn.Controller ~= nil and lastWrittenPitch ~= nil then
+	local cur = pawn.Controller.ControlRotation
+	if cur ~= nil then
+		local dP = uevrUtils.clampAngle180(cur.Pitch - lastWrittenPitch)
+		local dY = uevrUtils.clampAngle180(cur.Yaw - lastWrittenYaw)
+		-- spike guard: ignore respawns, teleports and snap-turn conflicts
+		if math.abs(dP) < 30 and math.abs(dY) < 30 then
+			recoilPitch = recoilPitch + dP
+			recoilYaw = recoilYaw + dY
+		end	
+	end
+end
+lastWrittenPitch, lastWrittenYaw = nil, nil -- cleared; only set again if we actually write below
 	if followsBody then
 		if pawn ~= nil and decoupledYaw ~= nil and pawn.Controller ~= nil then
 			pawn.Controller:SetControlRotation(uevrUtils.rotator(0, decoupledYaw + bodyRotationOffset, 0))
+			lastWrittenPitch, lastWrittenYaw = 0, decoupledYaw + bodyRotationOffset
 		end
 	else
 		local aimMethod = getAimMethod() --getParameter("aimMethod")
@@ -921,23 +988,33 @@ local function setPlayerControllerRotation(followsBody)
 			else
 				local controllerID = aimMethod == M.AimMethod.LEFT_CONTROLLER and 0 or (aimMethod == M.AimMethod.HEAD and 2 or 1)
 				rotation = controllers.getControllerRotation(controllerID)
+				local gun = weaponRotation and (controllerID == 0 and weaponRotation.left or weaponRotation.right)
+if controllerID ~= 2 and gun and rotation and os.clock() - (M._aimDbgT or 0) > 1 then
+    M._aimDbgT = os.clock()
+    local d = kismet_math_library:ComposeRotators(gun, kismet_math_library:NegateRotator(rotation))
+    local o = aimRotationOffset
+    print(string.format("[AIM] stock P=%.1f Y=%.1f R=%.1f | gun-vs-controller P=%.1f Y=%.1f R=%.1f",
+        o.Pitch or 0, o.Yaw or 0, o.Roll or 0, d.Pitch, d.Yaw, d.Roll))
+end
 				--only use aim offset adjust if aimMethod is left or right controller
 				if aimMethod == M.AimMethod.LEFT_CONTROLLER or aimMethod == M.AimMethod.RIGHT_CONTROLLER then
 					rotation = getAimOffsetAdjustedRotation(rotation) --things like gunstock may adjust the rotation
 				end
 			end
 			if pawn ~= nil and pawn.Controller ~= nil and pawn.Controller.SetControlRotation ~= nil and rotation ~= nil then
-				pawn.Controller:SetControlRotation(rotation) --because the previous booleans were set, aiming with the hand or head doesnt affect the rotation of the pawn
+				local aimRot = toAimRotation(rotation)
+pawn.Controller:SetControlRotation(aimRot)
+lastWrittenPitch, lastWrittenYaw = aimRot.Pitch, aimRot.Yaw
 			end
 		end
 	end
 end
 
-local function updateAim()
+ local function updateAim()
 	local pawn = status.pawn
 	if aimCameraOverride ~= true and cameraComponent:updateAim() == true then
-		
-		setPlayerControllerRotation(playerControllerRotationFollowsBody)
+			setPlayerControllerRotation(false)
+	--	setPlayerControllerRotation(playerControllerRotationFollowsBody)
 		-- if (aimRotationOffset.Pitch == nil or aimRotationOffset.Pitch == 0) and (aimRotationOffset.Yaw == nil or aimRotationOffset.Yaw == 0) and (aimRotationOffset.Roll == nil or aimRotationOffset.Roll == 0) then
 		-- 	cameraComponent:setRotation(zeroRotator)
 		-- else
@@ -1075,9 +1152,10 @@ local function saveParameter(key, value, persist, noCallbacks)
 		uevrUtils.executeUEVRCallbacks("on_input_config_param_change", key, value, persist)
 	end
 if key == "movementMethod" then
-    if value ~= 1 then
-        uevrUtils.setUEVRParam_int("VR_MovementOrientation", 0)
-    end
+   -- if value ~= 1 then
+    
+         applyMovementMethod(value)
+   -- end
 end
 	if key == "aimMethod" and value ~= M.AimMethod.UEVR then
 		controllers.createController(0)
@@ -1372,7 +1450,7 @@ local function updateDecoupledYaw(state, rotationHand)
 				rxState=0
 			end
 		else
-			local smoothTurnRate = getParameter("smoothTurnSpeed") / 12.5  or 50 / 12.5
+			local smoothTurnRate = getParameter("smoothTurnSpeed") and   getParameter("smoothTurnSpeed")  / 12.5 or 20 / 12.5 
 			local rate = thumbRX/32767
 			rate =  rate*rate*rate*rate
 			if thumbRX > 2200 then
@@ -1539,7 +1617,7 @@ local function updateBodyYaw(delta)
 					bodyRotationOffset = bodyYaw.update(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, delta)
 				elseif pawnRotationMode == M.PawnRotationMode.ADVANCED then
 					--bodyRotationOffset = smoothBodyRotationOffset(bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta), delta)
-					bodyRotationOffset = bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta)
+				bodyRotationOffset = bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta, decoupledYaw)
 				else
 					local aimMethod = getAimMethod() --getParameter("aimMethod")
 					if pawnRotationMode == M.PawnRotationMode.LOCKED then
@@ -1556,7 +1634,9 @@ local function updateBodyYaw(delta)
 					elseif pawnRotationMode == M.PawnRotationMode.RIGHT_CONTROLLER then
 	--TODO this seems wrong. Why is aim affecting body rotation?
 						local rotation = (aimMethod == M.AimMethod.RIGHT_WEAPON and weaponRotation ~= nil and weaponRotation.right ~= nil) and weaponRotation.right or controllers.getControllerRotation(Handed.Right)
+						print("RAWCTRL1", controllers.getControllerRotation(1).Pitch, controllers.getControllerRotation(1).Yaw, controllers.getControllerRotation(1).Roll, "OFFSET", aimRotationOffset.Pitch, aimRotationOffset.Yaw, aimRotationOffset.Roll)
 	--					local rotation = controllers.getControllerRotation(Handed.Right)
+
 						--did this to fix robocop. what happens with hello neighbor? (even though hello neighbor doesnt need gunstock adjustments)
 						if rotation ~= nil then
 							local final = aimMethod ~= M.AimMethod.RIGHT_WEAPON and getAimOffsetAdjustedRotation(rotation) or rotation
@@ -1577,7 +1657,7 @@ local function updateBodyYaw(delta)
 					bodyRotationOffset = bodyYaw.update(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, delta)
 				elseif pawnRotationMode == M.PawnRotationMode.ADVANCED then
 					--bodyRotationOffset = smoothBodyRotationOffset(bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta), delta)
-					bodyRotationOffset = bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta)
+					bodyRotationOffset = bodyYaw.updateAdvanced(bodyRotationOffset, currentHeadRotator.Yaw - decoupledYaw, controllers.getControllerLocation(2), controllers.getControllerLocation(0),  controllers.getControllerLocation(1), delta, decoupledYaw)
 				end
 				-- record last real tick time for fallback smoothing when delta is unavailable
 				--lastBodyYawUpdateTime = os.clock()
@@ -1595,6 +1675,7 @@ local function updateBodyYaw(delta)
 					end
 					--if rotation ~= nil then bodyRotationOffset = rotation.Yaw - decoupledYaw end
 				elseif pawnRotationMode == M.PawnRotationMode.RIGHT_CONTROLLER then
+					print("shit branch hit")
 --TODO this seems wrong. Why is aim affecting body rotation?
 					local rotation = (aimMethod == M.AimMethod.RIGHT_WEAPON and weaponRotation ~= nil and weaponRotation.right ~= nil) and weaponRotation.right or controllers.getControllerRotation(Handed.Right)
 --					local rotation = controllers.getControllerRotation(Handed.Right)
@@ -1965,6 +2046,13 @@ uevr.sdk.callbacks.on_xinput_get_state(function(retval, user_index, state)
         if rootComponent ~= nil and isRotationModeRotationDisabled() ~= true then
             local yawChange = updateDecoupledYaw(state)
 
+
+			 -- input.lua owns ControlRotation when aiming with a controller, so the game's own
+        -- stick-look is overwritten every frame anyway; it only gets measured as "recoil"
+        if getAimMethod() ~= M.AimMethod.UEVR then
+            state.Gamepad.sThumbRX = 0
+        end
+		
             if decoupledYaw ~= nil and yawChange ~= 0 then
                 rootComponent:K2_SetWorldRotation(
                     uevrUtils.rotator(

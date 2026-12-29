@@ -497,7 +497,7 @@ end
 function M.new(options)
     options = options or {}
     local self = setmetatable({
-		tickPhase = options.tickPhase or "pre", -- "pre" or "post"
+		tickPhase = options.tickPhase or "post", -- "pre" or "post"
 		tickPriority = options.tickPriority,
 		rigId = options.rigId or paramManager:getActiveProfile(),
 		orderedSolvers = nil,
@@ -551,7 +551,8 @@ local function getSolverParams(rigId, solverId)
 	if rigId == nil or solverId == nil then return nil end
 	return paramManager:get({rigId, "solvers", solverId})
 end
-
+local targetModifier = nil
+function M.setTargetModifier(modifier) targetModifier = modifier end
 local function getTargetLocationAndRotation(hand, controller)
     local loc = nil
     local rot = nil
@@ -590,6 +591,11 @@ local function getTargetLocationAndRotation(hand, controller)
             end
         end
     end
+        if targetModifier ~= nil and loc ~= nil and rot ~= nil then
+        local nl, nr = targetModifier(hand, loc, rot)
+        if nl ~= nil and nr ~= nil then loc, rot = nl, nr end
+    end
+	
     return loc, rot
 end
 
@@ -1519,7 +1525,7 @@ function M.destroy(instance, skipUnregister)
 				end
 			end
 		end
-
+        print("before des",instance.mesh)
 		handsAnimation.destroyAnimationHandler(instance.mesh)
 
 		if instance.meshList ~= nil then
@@ -1853,7 +1859,7 @@ function Rig:solveTwoBone(solverParams)
     local wristTwistInfluence = solverParams.wristTwistInfluence
     local wristTwistMax = solverParams.wristTwistMax
 	local forearmTwistMax = solverParams.forearmTwistMax
-	local smoothing =  0.0
+	local smoothing =  solverParams.smoothing or 0.0
 	local endBoneLockPitch = solverParams.endBoneLockPitch or false
 	local endBoneLockYaw = solverParams.endBoneLockYaw or false
 	local endBoneLockRoll = solverParams.endBoneLockRoll or false
@@ -3012,7 +3018,19 @@ uevrUtils.registerUEVRCallback("on_accessory_attach", function(handed, parentAtt
 end)
 
 uevrUtils.registerUEVRCallback("on_accessory_detach", function(handed)
-	accessoryStatus = accessoryStatus or {}
+    local prevStatus = accessoryStatus[handed]
+    if prevStatus ~= nil and uevrUtils.getValid(prevStatus.parentAttachment) ~= nil then
+        local lastRot = prevStatus.parentAttachment:GetSocketRotation(uevrUtils.fname_from_string(prevStatus.socketName or ""))
+        if prevStatus.rot ~= nil then
+            lastRot = kismet_math_library:ComposeRotators(uevrUtils.rotator(prevStatus.rot), lastRot)
+        end
+        local liveController = controllers.getController(handed)
+        if liveController ~= nil then
+            local liveRot = liveController:K2_GetComponentRotation()
+            print(string.format("[DETACH-DBG] attachRot=(%.1f,%.1f,%.1f) liveRot=(%.1f,%.1f,%.1f)",
+                lastRot.Pitch, lastRot.Yaw, lastRot.Roll, liveRot.Pitch, liveRot.Yaw, liveRot.Roll))
+        end
+    end
     accessoryStatus[handed] = nil
 end)
 

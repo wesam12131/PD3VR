@@ -78,6 +78,9 @@
                "inputs" : {
                   "click" : {
                      "output" : "/actions/default/in/trigger"
+                  },
+                  "pull" : {
+                     "output" : "/actions/default/in/triggervalue"
                   }
                },
                "mode" : "trigger",
@@ -117,6 +120,9 @@
                "inputs" : {
                   "click" : {
                      "output" : "/actions/default/in/trigger"
+                  },
+                  "pull" : {
+                     "output" : "/actions/default/in/triggervalue"
                   }
                },
                "mode" : "trigger",

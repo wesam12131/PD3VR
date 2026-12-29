@@ -3,13 +3,13 @@
     "frendertarget_vtable_indices": {
       "module": {
         "engine_version": "",
-        "file_size": 160217088,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 290360168,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134345498071077751
+        "write_time": 134420360744143656
       },
       "payload": {
         "display_gamma_index": 6,
@@ -19,13 +19,13 @@
     "frhitexture_get_native_resource": {
       "module": {
         "engine_version": "",
-        "file_size": 160214528,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 1364091180,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134353454609456753
+        "write_time": 134420360744143656
       },
       "payload": {
         "vtable_index": 4
@@ -34,13 +34,13 @@
     "fscene_offsets": {
       "module": {
         "engine_version": "",
-        "file_size": 160214528,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 1364091180,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134353454609456753
+        "write_time": 134420360744143656
       },
       "payload": {
         "frame_count_offset": 20692,
@@ -52,28 +52,28 @@
     "fsceneview_constructor": {
       "module": {
         "engine_version": "",
-        "file_size": 160214528,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 1364091180,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134353454609456753
+        "write_time": 134420360744143656
       },
       "payload": {
-        "rva": 57502896
+        "rva": 57591980
       }
     },
     "fsceneviewfamily_offsets": {
       "module": {
         "engine_version": "",
-        "file_size": 160214528,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 1364091180,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134353454609456753
+        "write_time": 134420360744143656
       },
       "payload": {
         "render_target_offset": 48,
@@ -84,13 +84,13 @@
     "ftexture_render_target_resource_vtable_offset": {
       "module": {
         "engine_version": "",
-        "file_size": 160217088,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 290360168,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134345498071077751
+        "write_time": 134420360744143656
       },
       "payload": {
         "offset": 80
@@ -99,13 +99,13 @@
     "ftexture_rhi_resource_offset": {
       "module": {
         "engine_version": "",
-        "file_size": 160217088,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 290360168,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134345498071077751
+        "write_time": 134420360744143656
       },
       "payload": {
         "offset": 16
@@ -114,13 +114,13 @@
     "utexture_render_resource_offset": {
       "module": {
         "engine_version": "",
-        "file_size": 160217088,
-        "image_size": 166789120,
+        "file_size": 162856960,
+        "image_size": 169463808,
         "path": "C:\\Program Files (x86)\\Steam\\steamapps\\common\\PAYDAY3\\PAYDAY3\\Binaries\\Win64\\PAYDAY3-Win64-Shipping.exe",
-        "time_date_stamp": 290360168,
+        "time_date_stamp": 2131610600,
         "version_ls": 262144,
         "version_ms": 327685,
-        "write_time": 134345498071077751
+        "write_time": 134420360744143656
       },
       "payload": {
         "offset": 280

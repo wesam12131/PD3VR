@@ -1,8 +1,6 @@
 {
 "Lua.workspace.library": [
-    "D:/SteamLibrary/steamapps/common/PAYDAY3/PAYDAY3/Binaries/Win64/Mods/NewMod",
-    "D:/SteamLibrary/steamapps/common/PAYDAY3/PAYDAY3/Binaries/Win64/Mods/Shared",
-    "C:/Users/xWesa/AppData/Roaming/UnrealVRMod/PAYDAY3-Win64-Shipping/scripts"
+"${env:APPDATA}/UnrealVRMod/PAYDAY3-Win64-Shipping/scripts"
 ],
 
 "Lua.runtime.path": [

@@ -14,7 +14,7 @@ local widgetPrefix = "uevr_input_"
 M.AimMethod = inputEnums.AimMethod
 M.PawnPositionMode = inputEnums.PawnPositionMode
 M.PawnRotationMode = inputEnums.PawnRotationMode
---M.MovementMethod = inputEnums.MovementMethod
+M.MovementMethod = inputEnums.MovementMethod
 
 local boneList = {}
 local pawnCameraList = {}

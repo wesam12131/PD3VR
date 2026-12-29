@@ -20,9 +20,9 @@ local function updateDynamicWeaponOffset(hand, handMesh, weapon, boneSearchName)
     if boneWorldPos == nil or boneWorldRotRaw == nil then return end
     local boneWorldRot = uevrUtils.quat(boneWorldRotRaw.X, boneWorldRotRaw.Y, boneWorldRotRaw.Z, boneWorldRotRaw.W)
 
-    local controllerIndex = (hand == Handed.Left) and 0 or 1
-    local controllerPos = controllers.getControllerLocation(controllerIndex)
-    local controllerRotator = controllers.getControllerRotation(controllerIndex)
+    -- local controllerIndex = (hand == Handed.Left) and 0 or 1 ?????
+    local controllerPos = controllers.getControllerLocation(hand)
+    local controllerRotator = controllers.getControllerRotation(hand)
     if controllerPos == nil or controllerRotator == nil then return end
     local controllerRotQuat = uevrUtils.quatFromRotator(controllerRotator.Pitch, controllerRotator.Yaw,
         controllerRotator.Roll)
@@ -49,33 +49,53 @@ end
 
 function NativeModule.ActivateNativeMode(pawn)
     local weapon = pawn.CurrentEquippable.Mesh
+    local isTwoHanded = PD3UserSettings.Settings["PreferredAimMode"]
+    local HandIndex = PD3UserSettings.Settings["PreferredHand"]
+   
     SetBodyVisibility(weapon)
     SetBodyVisibility(pawn.Mesh1PGloves)
-      SetBodyVisibility(pawn.Mesh1PBody)
-    SetBodyVisibility(pawn.Mesh1PSuit)
-     SetBodyVisibility(pawn.Mesh1P)
-           local isTwoHanded = PD3UserSettings.Settings["PreferredAimMode"]
-        local HandIndex =  PD3UserSettings.Settings["PreferredHand"]
-             input.setBodyYawWritesSuppressed(true)
-        input.setPlayerControllerRotationFollowsBody(true)
+    SetBodyVisibility(pawn.Mesh1PBody,true)
+    SetBodyVisibility(pawn.Mesh1PSuit,true)
+    SetBodyVisibility(pawn.Mesh1P)
+
+    -- Disable lower body to not show the lowe body moving as the player moves his aim
+         for i = 0,pawn.Mesh1PSuit:GetNumMaterials() - 1 do
+                        local mat = pawn.Mesh1PSuit:GetMaterial(i)
+                        local matName = mat and mat:get_fname():to_string():lower()
+                        local shouldMatShow = not (matName and matName:find("lowerbody", 1, true) or
+                            matName:find("low", 1, true))
+                       pawn.Mesh1PSuit:ShowMaterialSection(i, 0, shouldMatShow, 0)
+                    end
+                    for i, v2 in pairs(animation.getBoneNames(v)) do
+                        local fname = uevrUtils.fname_from_string(v2)
+                       pawn.Mesh1PSuit:UnHideBoneByName(fname, 0)
+                    end
+input.setOverridePawnRotationMode(input.PawnRotationMode.LOCKED)
+
+input.setPlayerControllerRotationFollowsBody(true)
+input.setBodyYawWritesSuppressed(false)
+input.setRotationModeRotationDisabled(false)
+
+input.setForcedBodyYaw(nil)
     attachments.registerOnGripUpdateCallback(function()
-  
-        local HandGripBone = PD3UserSettings.PreferredHandTypes[HandIndex].."Weapon"
+        local HandGripBone = PD3UserSettings.PreferredHandTypes[HandIndex] .. "Weapon"
 
         updateDynamicWeaponOffset(HandIndex, pawn.Mesh1P, weapon, HandGripBone)
 
         -- if its two handed aim mode then the mode already sets the left hand weapon to control and setting it twice makes it weird and  buggy
         -- 4 is Right controlled two handed, 5 is left controlled two handed
-     
-            --  1 is Right Controller,  0 is Left Controller
-        if isTwoHanded == 0 or isTwoHanded == 2 or isTwoHanded == 3 then
-             updateDynamicWeaponOffset(HandIndex, pawn.Mesh1P, weapon, HandGripBone)
-            local oppositeHandIndex = HandIndex == Handed.Right and Handed.Left or Handed.Right
-            print(oppositeHandIndex,HandIndex)
-            return weapon, controllers.getController(Handed.Right),nil,weapon,controllers.getController(Handed.Left)
-         --  return weapon, controllers.getController(HandIndex), nil, weapon, controllers.getController(oppositeHandIndex),
-               --nil
+
+        --  1 is Right Controller,  0 is Left Controller
+        local oppositeHandIndex = HandIndex == Handed.Right and Handed.Left or Handed.Right
+        if HandIndex == 1 then
+            return weapon, controllers.getController(Handed.Right), nil,
+                nil, nil, nil
+        else
+            return weapon, controllers.getController(Handed.Right), nil, weapon, controllers.getController(Handed.Left)
+            --  return weapon, controllers.getController(HandIndex), nil, weapon, controllers.getController(oppositeHandIndex),
+            --nil
         end
+        -- end
     end)
 end
 

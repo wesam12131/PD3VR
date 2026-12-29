@@ -1,10 +1,11 @@
 {
     "AutoChamber": false,
     "AutoReload": false,
-    "BodyVisibility": false,
-    "DistanceBetweenSlots": 4.800000190734863,
+    "BodyVisibility": true,
     "HandCoupling": "Experimental",
     "PreferredAimMode": 5,
+    "PreferredBodyOrientation": 1,
     "PreferredHand": 1,
-    "PreferredMovementOrientation": 2
+    "PreferredMovementOrientation": 2,
+    "Recoil": false
 }

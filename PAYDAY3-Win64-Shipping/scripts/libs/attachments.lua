@@ -1119,6 +1119,7 @@ function M.getActiveAttachmentTransforms(hand)
 				attachmentLocalRotation = kismet_math_library:ComposeRotators(attachmentLocalRotation, uevrUtils.rotator(0,-90,0))
 				rotation = kismet_math_library:ComposeRotators(attachmentLocalRotation, rotation)
 				--TODO probably need this
+				print("COMPOSED_AIM", rotation.Pitch, rotation.Yaw, rotation.Roll)
 				--rotation = kismet_math_library:ComposeRotators(uevrUtils.rotator(parameters["baseOffsets"]["rotation"]), rotation)
 
 				if (gunstockRotationOffset.Pitch == nil or gunstockRotationOffset.Pitch == 0) and (gunstockRotationOffset.Yaw == nil or gunstockRotationOffset.Yaw == 0) and (gunstockRotationOffset.Roll == nil or gunstockRotationOffset.Roll == 0) then
@@ -1603,7 +1604,7 @@ function M.attachToMesh(attachment, mesh, socketName, gripHand, options)
 				allowChildVisibilityHandling = true,
 				allowChildHiddenInGameHandling = true,
 				allowRenderInMainPassHandling = true,
-				attachLocationType = 0,
+				attachLocationType = 2,
 			}
 		end
 
@@ -1613,6 +1614,10 @@ function M.attachToMesh(attachment, mesh, socketName, gripHand, options)
 		if mesh.AttachChildren ~= nil then
 			for i, child in ipairs(mesh.AttachChildren) do
 				if child == attachment then
+		
+    
+    return true
+
 					--print("Attachment is already a child of the mesh")
 				--	return true
 				end
@@ -1673,7 +1678,7 @@ end
 		end
 		if socketName == nil then socketName = attachment.AttachSocketName end
 
-		success = attachment:K2_AttachTo(mesh, socketName, 0, false)
+		success = attachment:K2_AttachTo(mesh, socketName, options.attachLocationType or (gripHand ~= nil and 2 or 0), false)
       -- M.attachmentinit causes weird issues where the rotation would keep rotating ever so slowly so i dont know
 	--	if location ~= nil or rotation ~= nil then
    -- M.updateAttachmentTransform(location, rotation, scale, id)
