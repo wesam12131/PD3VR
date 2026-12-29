@@ -8,6 +8,8 @@ This profile utilizes UEVR's powerful injector to make Payday 3 VR support possi
 
 [FAQ](https://github.com/wesam12131/PD3VR#faq)
 
+[Controls](https://github.com/wesam12131/PD3VR#controls)
+
 [Credits](https://github.com/wesam12131/PD3VR#credits)
 
 (I'd like to point out the fact that this is very very WIP, I expect a ton of bugs and so should you. I do my best to add features and mitigate issues when I have enough free time so please be patient)
@@ -34,13 +36,14 @@ This profile utilizes UEVR's powerful injector to make Payday 3 VR support possi
 
 (Will get to adding an image hopefully soon)
 
-Shoulder button for grabbing objects
-Eject Mag: X
-Rack Weapon: Non-Dominant controller-trigger
-Activate Phone (Needs to be held): Y
+Grabbing Objects: **Shoulder button**
 
-## Getting Started
---------
+Eject Mag: **X**
+
+Rack Weapon: **Non-Dominant controller-trigger**
+
+Activate Phone (Needs to be held): **Y** (Hold 2 seconds for OVK weapons and less for regular activation)
+
 
 ----------
 ## Legend for beginners:
