@@ -115,5 +115,6 @@ A: I have a thread in FLAT2VR's server under #UE-Games, or DM me at @._wesam
 (This project uses my modified fork of JoeyHodge's UEVR fork, which is based on Praydog's UEVR.)
 
 (uses  a forked version of jbusfield's uevrlib, all props go out to them for their powerful library!)
+Plugin DLL uses SafetyHook by cursey (Boost 1.0), Zydis by Florian Bernd and Joel Höner (MIT), and praydog's UEVR plugin headers (MIT). Source and licenses are in plugin-source/.
 
 **(fan-made UEVR profile, not affiliated with Starbreeze/Overkill)**
