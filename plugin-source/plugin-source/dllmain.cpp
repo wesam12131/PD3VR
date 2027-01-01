@@ -1,1 +1,0 @@
-std::unique_ptr<FPFixPlugin> g_plugin{ new FPFixPlugin() };

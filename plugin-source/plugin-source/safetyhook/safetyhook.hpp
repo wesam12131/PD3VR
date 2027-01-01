@@ -1,1 +1,0 @@
-using SafetyHookVm = safetyhook::VmHook;
