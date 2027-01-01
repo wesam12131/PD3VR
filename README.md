@@ -90,6 +90,8 @@ A: Are you on an epic games/windows store version? If so, you may need to rename
 
 Q: I am using Virtual desktop and it does not work
 A: Enable Virtual Desktop Fix in UEVR's settings
+Q: My camera disconnected from my body
+a: Press RT+B
 
 Q: My controllers don't work
 
