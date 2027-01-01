@@ -73,7 +73,7 @@ Profile:  referring to PAYDAY3-Win64-Shipping  (https://github.com/wesam12131/PD
 
 8: Wait a short bit, when your game freezes that means its injecting
 
-9: after the game unfreezes. Look to your top-left and enable  *Show Advanced Menu*
+9: after the game unfreezes. Look to your top-left and enable  *Show Advanced Options*
 
 10: Scroll down and you'll see a "PAYDAY3 VR" tab pop up, configure your settings there
 
